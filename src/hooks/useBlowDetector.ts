@@ -100,7 +100,7 @@ export function useBlowDetector(onBlowComplete: () => void): BlowDetectorState {
     if (typeof window === 'undefined' || !window.isSecureContext) {
       setStatus('insecure');
       setErrorMessage(
-        'Microphone needs HTTPS or localhost — tap the candles directly instead!',
+        'Microphone access requires HTTPS. Open the secure HTTPS birthday link, then tap the button below to try again.',
       );
       return;
     }
@@ -112,7 +112,7 @@ export function useBlowDetector(onBlowComplete: () => void): BlowDetectorState {
     ) {
       setStatus('unsupported');
       setErrorMessage(
-        'Microphone is not supported on this browser — tap the candles directly!',
+        'This browser does not support microphone access. Open the HTTPS link in Safari or Chrome, then tap to try again.',
       );
       return;
     }
@@ -122,7 +122,7 @@ export function useBlowDetector(onBlowComplete: () => void): BlowDetectorState {
     if (!AudioCtxCtor) {
       setStatus('unsupported');
       setErrorMessage(
-        'Web Audio is unavailable here — tap the candles directly to blow them out!',
+        'Web Audio is unavailable in this browser. Open the HTTPS link in Safari or Chrome, then tap to try again.',
       );
       return;
     }
@@ -171,17 +171,17 @@ export function useBlowDetector(onBlowComplete: () => void): BlowDetectorState {
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
         setStatus('denied');
         setErrorMessage(
-          'Mic access was declined — no worries, tap the candles to blow them out!',
+          'Microphone permission was blocked. Allow microphone access in your browser site settings, then tap the button below to retry.',
         );
       } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
         setStatus('unsupported');
         setErrorMessage(
-          'No microphone detected — tap the candles directly to make your wish!',
+          'No microphone was detected on this device. Connect or enable a microphone, then tap below to retry.',
         );
       } else {
         setStatus('denied');
         setErrorMessage(
-          'Could not start the microphone — tap the candles directly instead!',
+          'Could not start the microphone. Check that no other app is using it and allow mic access, then tap below to retry.',
         );
       }
       return;
@@ -277,7 +277,7 @@ export function useBlowDetector(onBlowComplete: () => void): BlowDetectorState {
       teardownAudio();
       setStatus('unsupported');
       setErrorMessage(
-        'Audio monitor could not start — tap the candles directly instead!',
+        'The microphone audio monitor could not start. Make sure microphone access is allowed over HTTPS, then tap below to retry.',
       );
     }
   }, [teardownAudio]);

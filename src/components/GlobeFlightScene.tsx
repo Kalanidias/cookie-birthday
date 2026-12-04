@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import { motion, AnimatePresence, animate, useMotionValue } from 'framer-motion';
-import { ArrowRight, Plane, Sparkles } from 'lucide-react';
+import { ArrowRight, Plane, RotateCcw, Sparkles } from 'lucide-react';
 import { ASSETS } from '../assets';
 
 interface GlobeFlightSceneProps {
@@ -14,13 +15,29 @@ interface GeoPoint {
   lng: number;
 }
 
-// Orthographic projection centered over the Indian Ocean so Sri Lanka & Perth sit clearly in view
-const CENTER_LAT = -12.5;
-const CENTER_LNG = 95.5;
-const GLOBE_VIEW = 340;
+interface GlobeView {
+  lat: number;
+  lng: number;
+  zoom: number;
+}
+
+interface ProjectedPoint {
+  x: number;
+  y: number;
+  cosC: number;
+  visible: boolean;
+  opacity: number;
+}
+
+const DEFAULT_VIEW: GlobeView = { lat: -12.5, lng: 95.5, zoom: 1.0 };
+const FLIGHT_FOCUS_VIEW: GlobeView = { lat: -12.5, lng: 97.5, zoom: 1.18 };
+const MIN_ZOOM = 0.85;
+const MAX_ZOOM = 2.4;
+
+const GLOBE_VIEW = 360;
 const GLOBE_CX = GLOBE_VIEW / 2;
 const GLOBE_CY = GLOBE_VIEW / 2;
-const GLOBE_R = 148;
+const GLOBE_R = 136;
 
 const SRI_LANKA: GeoPoint = { lat: 7.4, lng: 80.7 };
 const PERTH: GeoPoint = { lat: -31.95, lng: 115.86 };
@@ -28,27 +45,99 @@ const TOTAL_DISTANCE_KM = 5742;
 
 const DEG = Math.PI / 180;
 
-function projectLatLng(lat: number, lng: number, cx = GLOBE_CX, cy = GLOBE_CY, r = GLOBE_R) {
+function clamp(val: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, val));
+}
+
+function wrapLng(lng: number) {
+  let wrapped = ((lng + 180) % 360 + 360) % 360 - 180;
+  if (wrapped === -180) wrapped = 180;
+  return wrapped;
+}
+
+function shortestLngDelta(from: number, to: number) {
+  let delta = wrapLng(to) - wrapLng(from);
+  if (delta > 180) delta -= 360;
+  if (delta < -180) delta += 360;
+  return delta;
+}
+
+function latLngToCartesian(lat: number, lng: number): [number, number, number] {
   const phi = lat * DEG;
   const lambda = lng * DEG;
-  const phi0 = CENTER_LAT * DEG;
-  const lambda0 = CENTER_LNG * DEG;
+  return [
+    Math.cos(phi) * Math.cos(lambda),
+    Math.cos(phi) * Math.sin(lambda),
+    Math.sin(phi),
+  ];
+}
+
+function cartesianToLatLng(x: number, y: number, z: number): GeoPoint {
+  const lat = Math.asin(clamp(z, -1, 1)) / DEG;
+  const lng = Math.atan2(y, x) / DEG;
+  return { lat, lng };
+}
+
+/** True 3D great-circle spherical interpolation between two geo coordinates */
+function slerpGeo(a: GeoPoint, b: GeoPoint, t: number): GeoPoint {
+  const va = latLngToCartesian(a.lat, a.lng);
+  const vb = latLngToCartesian(b.lat, b.lng);
+  const dot = clamp(va[0] * vb[0] + va[1] * vb[1] + va[2] * vb[2], -1, 1);
+  const omega = Math.acos(dot);
+  if (omega < 1e-5) return a;
+  const sinOmega = Math.sin(omega);
+  const s0 = Math.sin((1 - t) * omega) / sinOmega;
+  const s1 = Math.sin(t * omega) / sinOmega;
+  return cartesianToLatLng(
+    s0 * va[0] + s1 * vb[0],
+    s0 * va[1] + s1 * vb[1],
+    s0 * va[2] + s1 * vb[2],
+  );
+}
+
+/** Project a lat/lng (plus optional altitude >= 1) into SVG/Canvas view space */
+function projectGeo(
+  lat: number,
+  lng: number,
+  view: GlobeView,
+  altitude = 1.0,
+): ProjectedPoint {
+  const phi = lat * DEG;
+  const lambda = lng * DEG;
+  const phi0 = view.lat * DEG;
+  const lambda0 = view.lng * DEG;
+  const dLambda = lambda - lambda0;
 
   const cosC =
     Math.sin(phi0) * Math.sin(phi) +
-    Math.cos(phi0) * Math.cos(phi) * Math.cos(lambda - lambda0);
+    Math.cos(phi0) * Math.cos(phi) * Math.cos(dLambda);
 
-  const x = cx + r * Math.cos(phi) * Math.sin(lambda - lambda0);
+  const r = GLOBE_R * view.zoom * altitude;
+  const x = GLOBE_CX + r * Math.cos(phi) * Math.sin(dLambda);
   const y =
-    cy -
+    GLOBE_CY -
     r *
       (Math.cos(phi0) * Math.sin(phi) -
-        Math.sin(phi0) * Math.cos(phi) * Math.cos(lambda - lambda0));
+        Math.sin(phi0) * Math.cos(phi) * Math.cos(dLambda));
 
-  return { x, y, visible: cosC >= -0.05 };
+  const visible = cosC >= -0.02;
+  const opacity =
+    cosC <= -0.04 ? 0 : cosC < 0.24 ? (cosC + 0.04) / 0.28 : 1;
+
+  return { x, y, cosC, visible, opacity };
 }
 
-// Accurate regional landmass polygons (lat, lng) for the Indian Ocean hemisphere
+/** Pre-sampled 3D great-circle route points from Sri Lanka to Perth with gentle flight arch */
+const ROUTE_SAMPLES = 44;
+const ROUTE_GEO_POINTS: readonly { lat: number; lng: number; altitude: number; t: number }[] =
+  Array.from({ length: ROUTE_SAMPLES + 1 }, (_, idx) => {
+    const t = idx / ROUTE_SAMPLES;
+    const pt = slerpGeo(SRI_LANKA, PERTH, t);
+    const altitude = 1 + 0.13 * Math.sin(Math.PI * t);
+    return { ...pt, altitude, t };
+  });
+
+// World landmasses so rotating the interactive globe in any direction reveals authentic continents
 const LANDMASSES: readonly {
   name: string;
   fill: string;
@@ -86,6 +175,34 @@ const LANDMASSES: readonly {
       [16.5, 96.5], [18, 94.2], [22, 91.5],
     ],
   },
+  // East & Central Asia
+  {
+    name: 'EurasiaEast',
+    fill: '#497c54',
+    stroke: '#84b790',
+    coords: [
+      [66, 65], [68, 100], [64, 140], [55, 142], [43, 134], [39, 121], [31, 122],
+      [22, 114], [21, 106], [26, 92], [32, 77], [40, 66], [52, 58],
+    ],
+  },
+  // Japan
+  {
+    name: 'Japan',
+    fill: '#3f7d52',
+    stroke: '#84c295',
+    coords: [
+      [44, 143], [39, 142], [35, 139], [31, 131], [34, 132], [38, 139], [42, 140],
+    ],
+  },
+  // Philippines
+  {
+    name: 'Philippines',
+    fill: '#3b7c50',
+    stroke: '#7fc092',
+    coords: [
+      [18.5, 121.5], [14.5, 122.5], [8.0, 126.0], [6.5, 124.0], [12.0, 120.5], [16.5, 120.0],
+    ],
+  },
   // Sumatra
   {
     name: 'Sumatra',
@@ -115,6 +232,15 @@ const LANDMASSES: readonly {
       [0.5, 109.0], [3.5, 113.0],
     ],
   },
+  // New Guinea
+  {
+    name: 'NewGuinea',
+    fill: '#39784c',
+    stroke: '#7bb98d',
+    coords: [
+      [-1.5, 131.5], [-3.0, 141.0], [-9.5, 150.0], [-9.0, 143.0], [-6.0, 138.0], [-3.5, 132.0],
+    ],
+  },
   // Australia (warm terracotta outback + lush coastal rim matching globe-couple.jpeg)
   {
     name: 'Australia',
@@ -128,7 +254,16 @@ const LANDMASSES: readonly {
       [-14.5, 126.5],
     ],
   },
-  // Madagascar & East Africa edge
+  // New Zealand
+  {
+    name: 'NewZealand',
+    fill: '#468757',
+    stroke: '#8ec79c',
+    coords: [
+      [-35.0, 173.5], [-39.0, 177.5], [-46.2, 168.0], [-45.5, 166.5], [-40.5, 172.5], [-36.5, 174.0],
+    ],
+  },
+  // Madagascar
   {
     name: 'Madagascar',
     fill: '#477c52',
@@ -137,21 +272,54 @@ const LANDMASSES: readonly {
       [-12.5, 49.2], [-16.0, 50.2], [-25.0, 47.0], [-25.2, 44.0], [-18.5, 44.2],
     ],
   },
+  // Africa
   {
-    name: 'EastAfrica',
-    fill: '#6d7a4a',
-    stroke: '#9cb078',
+    name: 'Africa',
+    fill: '#7d834f',
+    stroke: '#b5b884',
     coords: [
-      [15, 42], [11.5, 51], [2, 45.5], [-6, 39.5], [-18, 37], [-28, 32], [-10, 32], [8, 36],
+      [35, -6], [36, 10], [31, 32], [15, 42], [11.5, 51], [2, 45.5], [-6, 39.5],
+      [-18, 37], [-34, 26], [-34, 18], [-22, 14], [-6, 12], [5, 2], [5, -10],
+      [15, -17], [28, -13],
     ],
   },
-  // Arabian Peninsula edge
+  // Arabian Peninsula
   {
     name: 'Arabia',
     fill: '#9e845c',
     stroke: '#cfb892',
     coords: [
       [29, 48], [26, 56], [22.5, 59.8], [16, 52.5], [12.8, 44], [20, 40], [27, 42],
+    ],
+  },
+  // Europe
+  {
+    name: 'Europe',
+    fill: '#487954',
+    stroke: '#87b892',
+    coords: [
+      [36, -9], [43, -9], [48, -4], [58, 5], [70, 25], [66, 55], [48, 46],
+      [42, 30], [38, 22], [44, 12], [40, 2],
+    ],
+  },
+  // North America
+  {
+    name: 'NorthAmerica',
+    fill: '#4d7c54',
+    stroke: '#8ab892',
+    coords: [
+      [70, -162], [68, -120], [58, -78], [47, -56], [25, -80], [16, -86],
+      [8, -78], [16, -98], [32, -117], [50, -128], [60, -148],
+    ],
+  },
+  // South America
+  {
+    name: 'SouthAmerica',
+    fill: '#407b4e',
+    stroke: '#82be90',
+    coords: [
+      [11, -74], [6, -54], [-6, -35], [-23, -43], [-38, -58], [-54, -68],
+      [-46, -75], [-18, -71], [-4, -81], [7, -78],
     ],
   },
 ];
@@ -163,7 +331,7 @@ const SPACE_STARS = Array.from({ length: 42 }, (_, i) => ({
   delay: (i % 7) * 0.45,
 }));
 
-function EarthGlobeCanvas() {
+function EarthGlobeCanvas({ view }: { view: GlobeView }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -173,27 +341,50 @@ function EarthGlobeCanvas() {
     if (!ctx) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = GLOBE_VIEW * dpr;
-    canvas.height = GLOBE_VIEW * dpr;
-    ctx.scale(dpr, dpr);
+    const targetSize = Math.round(GLOBE_VIEW * dpr);
+    if (canvas.width !== targetSize || canvas.height !== targetSize) {
+      canvas.width = targetSize;
+      canvas.height = targetSize;
+    }
 
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, GLOBE_VIEW, GLOBE_VIEW);
+
+    const sphereR = GLOBE_R * view.zoom;
+
+    // Outer atmospheric glow behind Earth sphere
+    const atmoGrad = ctx.createRadialGradient(
+      GLOBE_CX,
+      GLOBE_CY,
+      sphereR * 0.92,
+      GLOBE_CX,
+      GLOBE_CY,
+      sphereR + 24,
+    );
+    atmoGrad.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
+    atmoGrad.addColorStop(0.55, 'rgba(56, 189, 248, 0.08)');
+    atmoGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = atmoGrad;
+    ctx.beginPath();
+    ctx.arc(GLOBE_CX, GLOBE_CY, sphereR + 24, 0, Math.PI * 2);
+    ctx.fill();
 
     // Clip to Earth sphere
     ctx.save();
     ctx.beginPath();
-    ctx.arc(GLOBE_CX, GLOBE_CY, GLOBE_R, 0, Math.PI * 2);
+    ctx.arc(GLOBE_CX, GLOBE_CY, sphereR, 0, Math.PI * 2);
     ctx.closePath();
     ctx.clip();
 
     // 1. Deep Indian Ocean satellite bathymetry base
     const oceanGrad = ctx.createRadialGradient(
-      GLOBE_CX - 48,
-      GLOBE_CY - 52,
-      18,
+      GLOBE_CX - sphereR * 0.32,
+      GLOBE_CY - sphereR * 0.34,
+      sphereR * 0.12,
       GLOBE_CX,
       GLOBE_CY,
-      GLOBE_R * 1.15,
+      sphereR * 1.15,
     );
     oceanGrad.addColorStop(0, '#1e76b8');
     oceanGrad.addColorStop(0.38, '#134e8a');
@@ -203,29 +394,32 @@ function EarthGlobeCanvas() {
     ctx.fillRect(0, 0, GLOBE_VIEW, GLOBE_VIEW);
 
     // 2. Subtle ocean current & turquoise continental shelf glow
-    const shelfGrad = ctx.createRadialGradient(
-      GLOBE_CX + 38,
-      GLOBE_CY + 34,
-      10,
-      GLOBE_CX + 38,
-      GLOBE_CY + 34,
-      86,
-    );
-    shelfGrad.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
-    shelfGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
-    ctx.fillStyle = shelfGrad;
-    ctx.fillRect(0, 0, GLOBE_VIEW, GLOBE_VIEW);
+    const shelfPt = projectGeo(-18, 108, view);
+    if (shelfPt.cosC > -0.3) {
+      const shelfGrad = ctx.createRadialGradient(
+        shelfPt.x,
+        shelfPt.y,
+        sphereR * 0.08,
+        shelfPt.x,
+        shelfPt.y,
+        sphereR * 0.6,
+      );
+      shelfGrad.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
+      shelfGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = shelfGrad;
+      ctx.fillRect(0, 0, GLOBE_VIEW, GLOBE_VIEW);
+    }
 
-    // 3. Fine navigation graticule (latitude & longitude hairlines)
+    // 3. Fine navigation graticule (latitude & longitude hairlines across full sphere)
     ctx.strokeStyle = 'rgba(186, 230, 253, 0.11)';
     ctx.lineWidth = 0.7;
 
     for (let lat = -60; lat <= 60; lat += 20) {
       ctx.beginPath();
       let started = false;
-      for (let lng = 15; lng <= 175; lng += 3) {
-        const pt = projectLatLng(lat, lng);
-        if (pt.visible) {
+      for (let lng = -180; lng <= 180; lng += 5) {
+        const pt = projectGeo(lat, lng, view);
+        if (pt.cosC >= 0) {
           if (!started) {
             ctx.moveTo(pt.x, pt.y);
             started = true;
@@ -239,12 +433,12 @@ function EarthGlobeCanvas() {
       ctx.stroke();
     }
 
-    for (let lng = 30; lng <= 165; lng += 20) {
+    for (let lng = -180; lng < 180; lng += 20) {
       ctx.beginPath();
       let started = false;
-      for (let lat = -80; lat <= 80; lat += 3) {
-        const pt = projectLatLng(lat, lng);
-        if (pt.visible) {
+      for (let lat = -80; lat <= 80; lat += 5) {
+        const pt = projectGeo(lat, lng, view);
+        if (pt.cosC >= 0) {
           if (!started) {
             ctx.moveTo(pt.x, pt.y);
             started = true;
@@ -258,35 +452,44 @@ function EarthGlobeCanvas() {
       ctx.stroke();
     }
 
-    // 4. Projected Landmasses with satellite shading
+    // 4. Projected Landmasses with horizon clamping so polygons stay crisp during rotation
     for (const land of LANDMASSES) {
-      const projected = land.coords.map(([lat, lng]) => projectLatLng(lat, lng));
-      if (!projected.some((p) => p.visible)) continue;
+      const projected = land.coords.map(([lat, lng]) => projectGeo(lat, lng, view));
+      if (!projected.some((p) => p.cosC > 0)) continue;
 
       ctx.beginPath();
       projected.forEach((p, idx) => {
-        if (idx === 0) ctx.moveTo(p.x, p.y);
-        else ctx.lineTo(p.x, p.y);
+        let px = p.x;
+        let py = p.y;
+        // Clamp back-hemisphere vertices smoothly onto the horizon limb so polygons don't fold across the front
+        if (p.cosC < 0) {
+          const dx = px - GLOBE_CX;
+          const dy = py - GLOBE_CY;
+          const len = Math.hypot(dx, dy) || 1;
+          px = GLOBE_CX + (dx / len) * (sphereR + 2);
+          py = GLOBE_CY + (dy / len) * (sphereR + 2);
+        }
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
       });
       ctx.closePath();
 
-      // Subtle shallow-water halo around coastlines
       ctx.save();
-      ctx.shadowColor = 'rgba(56, 189, 248, 0.45)';
+      ctx.shadowColor = 'rgba(56, 189, 248, 0.42)';
       ctx.shadowBlur = 7;
       ctx.fillStyle = land.fill;
       ctx.fill();
       ctx.restore();
 
-      // Inner vegetation/desert gradient highlight for Australia & India
       if (land.name === 'Australia') {
+        const ausCenter = projectGeo(-25, 134, view);
         const ausGrad = ctx.createRadialGradient(
-          GLOBE_CX + 62,
-          GLOBE_CY + 38,
-          6,
-          GLOBE_CX + 62,
-          GLOBE_CY + 38,
-          65,
+          ausCenter.x,
+          ausCenter.y,
+          sphereR * 0.04,
+          ausCenter.x,
+          ausCenter.y,
+          sphereR * 0.46,
         );
         ausGrad.addColorStop(0, '#c8804e');
         ausGrad.addColorStop(0.65, '#8c7e4a');
@@ -294,12 +497,9 @@ function EarthGlobeCanvas() {
         ctx.fillStyle = ausGrad;
         ctx.fill();
       } else if (land.name === 'India') {
-        const indGrad = ctx.createLinearGradient(
-          GLOBE_CX - 65,
-          GLOBE_CY - 120,
-          GLOBE_CX - 25,
-          GLOBE_CY - 30,
-        );
+        const indN = projectGeo(30, 77, view);
+        const indS = projectGeo(10, 79, view);
+        const indGrad = ctx.createLinearGradient(indN.x, indN.y, indS.x, indS.y);
         indGrad.addColorStop(0, '#708a52');
         indGrad.addColorStop(0.55, '#468452');
         indGrad.addColorStop(1, '#2f7245');
@@ -308,46 +508,51 @@ function EarthGlobeCanvas() {
       }
 
       ctx.strokeStyle = land.stroke;
-      ctx.lineWidth = land.name === 'SriLanka' ? 1.5 : 0.9;
+      ctx.lineWidth = land.name === 'SriLanka' ? 1.6 : 0.9;
       ctx.stroke();
     }
 
-    // 5. Realistic translucent satellite cloud swirls
-    const drawCloudBand = (
-      x: number,
-      y: number,
+    // 5. Realistic translucent satellite cloud swirls rotating with the Earth
+    const drawGeoCloud = (
+      lat: number,
+      lng: number,
       rx: number,
       ry: number,
       rot: number,
       alpha: number,
     ) => {
+      const pt = projectGeo(lat, lng, view);
+      if (pt.cosC < 0.05) return;
+      const fade = Math.min(1, pt.cosC * 1.6) * alpha;
+      const sRx = rx * view.zoom;
+      const sRy = ry * view.zoom;
       ctx.save();
-      ctx.translate(x, y);
+      ctx.translate(pt.x, pt.y);
       ctx.rotate(rot);
-      const grad = ctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
-      grad.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
-      grad.addColorStop(0.6, `rgba(226, 242, 255, ${alpha * 0.45})`);
+      const grad = ctx.createRadialGradient(0, 0, sRx * 0.1, 0, 0, sRx);
+      grad.addColorStop(0, `rgba(255, 255, 255, ${fade})`);
+      grad.addColorStop(0.6, `rgba(226, 242, 255, ${fade * 0.45})`);
       grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, sRx, sRy, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     };
 
-    drawCloudBand(GLOBE_CX - 54, GLOBE_CY + 14, 52, 13, -0.35, 0.28);
-    drawCloudBand(GLOBE_CX + 12, GLOBE_CY - 38, 44, 11, 0.25, 0.22);
-    drawCloudBand(GLOBE_CX - 10, GLOBE_CY + 72, 60, 14, 0.18, 0.26);
-    drawCloudBand(GLOBE_CX + 58, GLOBE_CY - 8, 36, 10, -0.4, 0.2);
+    drawGeoCloud(-16, 72, 46, 12, -0.35, 0.25);
+    drawGeoCloud(4, 102, 40, 10, 0.25, 0.2);
+    drawGeoCloud(-40, 92, 54, 13, 0.18, 0.24);
+    drawGeoCloud(-8, 122, 34, 9, -0.4, 0.18);
 
     // 6. 3D spherical lighting: sunlit upper-left highlight & deep nocturnal limb shadow
     const specular = ctx.createRadialGradient(
-      GLOBE_CX - 58,
-      GLOBE_CY - 58,
-      8,
-      GLOBE_CX - 40,
-      GLOBE_CY - 40,
-      118,
+      GLOBE_CX - sphereR * 0.38,
+      GLOBE_CY - sphereR * 0.38,
+      sphereR * 0.06,
+      GLOBE_CX - sphereR * 0.26,
+      GLOBE_CY - sphereR * 0.26,
+      sphereR * 0.8,
     );
     specular.addColorStop(0, 'rgba(224, 242, 254, 0.22)');
     specular.addColorStop(0.5, 'rgba(186, 230, 253, 0.05)');
@@ -356,12 +561,12 @@ function EarthGlobeCanvas() {
     ctx.fillRect(0, 0, GLOBE_VIEW, GLOBE_VIEW);
 
     const terminator = ctx.createRadialGradient(
-      GLOBE_CX - 34,
-      GLOBE_CY - 34,
-      GLOBE_R * 0.45,
-      GLOBE_CX + 12,
-      GLOBE_CY + 12,
-      GLOBE_R * 1.05,
+      GLOBE_CX - sphereR * 0.22,
+      GLOBE_CY - sphereR * 0.22,
+      sphereR * 0.45,
+      GLOBE_CX + sphereR * 0.08,
+      GLOBE_CY + sphereR * 0.08,
+      sphereR * 1.05,
     );
     terminator.addColorStop(0, 'rgba(2, 6, 23, 0)');
     terminator.addColorStop(0.7, 'rgba(2, 6, 23, 0.24)');
@@ -370,95 +575,211 @@ function EarthGlobeCanvas() {
     ctx.fillRect(0, 0, GLOBE_VIEW, GLOBE_VIEW);
 
     // 7. Crisp atmospheric rim inside clip
-    ctx.strokeStyle = 'rgba(125, 211, 252, 0.5)';
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
     ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.arc(GLOBE_CX, GLOBE_CY, GLOBE_R - 1, 0, Math.PI * 2);
+    ctx.arc(GLOBE_CX, GLOBE_CY, sphereR - 1, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.restore();
-  }, []);
+    ctx.restore();
+  }, [view]);
 
   return (
     <canvas
       ref={canvasRef}
       style={{ width: '100%', height: '100%' }}
-      className="block rounded-full"
+      className="pointer-events-none block"
     />
   );
 }
 
 export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
   const [phase, setPhase] = useState<FlightPhase>('ready');
-  const [planePos, setPlanePos] = useState({ x: 0, y: 0, angle: 35, progress: 0 });
+  const [view, setView] = useState<GlobeView>(DEFAULT_VIEW);
+  const [flightProgress, setFlightProgress] = useState(0);
   const [showTouchdown, setShowTouchdown] = useState(false);
 
-  const progressMv = useMotionValue(0);
+  const viewRef = useRef<GlobeView>(DEFAULT_VIEW);
+  viewRef.current = view;
+
+  const globeContainerRef = useRef<HTMLDivElement | null>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchDistRef = useRef<number | null>(null);
+  const dragDistanceRef = useRef(0);
+  const cameraAnimRef = useRef<ReturnType<typeof animate> | null>(null);
   const flightControlsRef = useRef<ReturnType<typeof animate> | null>(null);
   const touchdownTimerRef = useRef<number | null>(null);
 
+  const progressMv = useMotionValue(0);
+  const cameraMv = useMotionValue(0);
+
+  const stopCameraAnim = useCallback(() => {
+    cameraAnimRef.current?.stop();
+    cameraAnimRef.current = null;
+  }, []);
+
+  const animateCameraTo = useCallback(
+    (target: GlobeView, duration = 0.6) => {
+      stopCameraAnim();
+      const start = { ...viewRef.current };
+      const dLat = target.lat - start.lat;
+      const dLng = shortestLngDelta(start.lng, target.lng);
+      const dZoom = target.zoom - start.zoom;
+
+      if (Math.abs(dLat) < 0.05 && Math.abs(dLng) < 0.05 && Math.abs(dZoom) < 0.005) {
+        setView(target);
+        return;
+      }
+
+      cameraMv.set(0);
+      cameraAnimRef.current = animate(cameraMv, 1, {
+        duration,
+        ease: [0.22, 1, 0.36, 1],
+        onUpdate: (p) => {
+          setView({
+            lat: clamp(start.lat + dLat * p, -68, 68),
+            lng: wrapLng(start.lng + dLng * p),
+            zoom: clamp(start.zoom + dZoom * p, MIN_ZOOM, MAX_ZOOM),
+          });
+        },
+      });
+    },
+    [cameraMv, stopCameraAnim],
+  );
+
   useEffect(() => {
     return () => {
+      stopCameraAnim();
       flightControlsRef.current?.stop();
       if (touchdownTimerRef.current !== null) {
         window.clearTimeout(touchdownTimerRef.current);
       }
     };
-  }, []);
+  }, [stopCameraAnim]);
 
-  const route = useMemo(() => {
-    const start = projectLatLng(SRI_LANKA.lat, SRI_LANKA.lng);
-    const end = projectLatLng(PERTH.lat, PERTH.lng);
-    // Graceful elevated arch curving gently northeast over the Indian Ocean
-    const ctrl = {
-      x: (start.x + end.x) / 2 + 24,
-      y: (start.y + end.y) / 2 - 42,
-    };
-    const pathD = `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} Q ${ctrl.x.toFixed(
-      1,
-    )} ${ctrl.y.toFixed(1)} ${end.x.toFixed(1)} ${end.y.toFixed(1)}`;
-    return { start, end, ctrl, pathD };
-  }, []);
-
+  // Smooth scroll-wheel zoom (desktop / trackpad) attached non-passively on the globe area only
   useEffect(() => {
-    const initialDx = route.ctrl.x - route.start.x;
-    const initialDy = route.ctrl.y - route.start.y;
-    setPlanePos({
-      x: route.start.x,
-      y: route.start.y,
-      angle: Math.atan2(initialDy, initialDx) * (180 / Math.PI),
-      progress: 0,
-    });
-  }, [route]);
+    const el = globeContainerRef.current;
+    if (!el || phase === 'arrived') return;
 
-  const handleStartFlight = () => {
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      stopCameraAnim();
+      const factor = Math.exp(-e.deltaY * 0.0018);
+      setView((prev) => ({
+        ...prev,
+        zoom: clamp(prev.zoom * factor, MIN_ZOOM, MAX_ZOOM),
+      }));
+    };
+
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [phase, stopCameraAnim]);
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    // Allow interactive buttons inside the globe to handle clicks cleanly, while still supporting drag/pinch
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('[data-globe-control="reset"]')) return;
+
+    stopCameraAnim();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointersRef.current.size === 1) {
+      dragDistanceRef.current = 0;
+      pinchDistRef.current = null;
+    } else if (activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      pinchDistRef.current = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    }
+  };
+
+  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!activePointersRef.current.has(e.pointerId)) return;
+
+    const prevPt = activePointersRef.current.get(e.pointerId)!;
+    const nextPt = { x: e.clientX, y: e.clientY };
+    const rect = globeContainerRef.current?.getBoundingClientRect();
+    const stageWidth = rect && rect.width > 0 ? rect.width : GLOBE_VIEW;
+
+    if (activePointersRef.current.size === 1) {
+      const dx = nextPt.x - prevPt.x;
+      const dy = nextPt.y - prevPt.y;
+      dragDistanceRef.current += Math.hypot(dx, dy);
+      activePointersRef.current.set(e.pointerId, nextPt);
+
+      if (dragDistanceRef.current > 2) {
+        const degPerPx = (0.46 / viewRef.current.zoom) * (GLOBE_VIEW / stageWidth);
+        setView((prev) => ({
+          ...prev,
+          lng: wrapLng(prev.lng - dx * degPerPx),
+          lat: clamp(prev.lat + dy * degPerPx, -68, 68),
+        }));
+      }
+    } else if (activePointersRef.current.size >= 2) {
+      const prevPts = Array.from(activePointersRef.current.values());
+      const prevMid = {
+        x: (prevPts[0].x + prevPts[1].x) / 2,
+        y: (prevPts[0].y + prevPts[1].y) / 2,
+      };
+
+      activePointersRef.current.set(e.pointerId, nextPt);
+      const currPts = Array.from(activePointersRef.current.values());
+      const currDist = Math.hypot(currPts[1].x - currPts[0].x, currPts[1].y - currPts[0].y);
+      const currMid = {
+        x: (currPts[0].x + currPts[1].x) / 2,
+        y: (currPts[0].y + currPts[1].y) / 2,
+      };
+
+      const prevDist = pinchDistRef.current ?? currDist;
+      pinchDistRef.current = currDist;
+      const ratio = prevDist > 4 ? currDist / prevDist : 1;
+      const midDx = currMid.x - prevMid.x;
+      const midDy = currMid.y - prevMid.y;
+      dragDistanceRef.current += 10;
+
+      const degPerPx = (0.42 / viewRef.current.zoom) * (GLOBE_VIEW / stageWidth);
+      setView((prev) => ({
+        lat: clamp(prev.lat + midDy * degPerPx, -68, 68),
+        lng: wrapLng(prev.lng - midDx * degPerPx),
+        zoom: clamp(prev.zoom * ratio, MIN_ZOOM, MAX_ZOOM),
+      }));
+    }
+  };
+
+  const handlePointerUpOrCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchDistRef.current = null;
+    }
+    if (activePointersRef.current.size === 0) {
+      window.setTimeout(() => {
+        if (activePointersRef.current.size === 0) {
+          dragDistanceRef.current = 0;
+        }
+      }, 60);
+    }
+  };
+
+  const handleResetView = () => {
+    animateCameraTo(phase === 'flying' ? FLIGHT_FOCUS_VIEW : DEFAULT_VIEW, 0.55);
+  };
+
+  const handleStartFlight = useCallback(() => {
     if (phase !== 'ready') return;
     setPhase('flying');
+    setFlightProgress(0);
     progressMv.set(0);
 
+    // Smoothly auto-focus & zoom onto the Sri Lanka → Perth flight corridor
+    animateCameraTo(FLIGHT_FOCUS_VIEW, 0.65);
+
     flightControlsRef.current = animate(progressMv, 1, {
-      duration: 2.5,
+      duration: 2.6,
       ease: [0.37, 0, 0.63, 1],
       onUpdate: (t) => {
-        const omt = 1 - t;
-        const x =
-          omt * omt * route.start.x +
-          2 * omt * t * route.ctrl.x +
-          t * t * route.end.x;
-        const y =
-          omt * omt * route.start.y +
-          2 * omt * t * route.ctrl.y +
-          t * t * route.end.y;
-
-        const dx =
-          2 * omt * (route.ctrl.x - route.start.x) +
-          2 * t * (route.end.x - route.ctrl.x);
-        const dy =
-          2 * omt * (route.ctrl.y - route.start.y) +
-          2 * t * (route.end.y - route.ctrl.y);
-        const angle = Math.atan2(dy, dx) * (180 / Math.PI);
-
-        setPlanePos({ x, y, angle, progress: t });
+        setFlightProgress(t);
       },
       onComplete: () => {
         setShowTouchdown(true);
@@ -467,9 +788,73 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
         }, 520);
       },
     });
-  };
+  }, [animateCameraTo, phase, progressMv]);
 
-  const kmFlown = Math.round(planePos.progress * TOTAL_DISTANCE_KM);
+  // Project anchors, full 3D curved flight arc, active contrail, and plane through LIVE view
+  const projected = useMemo(() => {
+    const start = projectGeo(SRI_LANKA.lat, SRI_LANKA.lng, view);
+    const end = projectGeo(PERTH.lat, PERTH.lng, view);
+
+    // Full preview path (only front-hemisphere segments)
+    const buildPathD = (maxT: number) => {
+      let d = '';
+      let penDown = false;
+      for (const sample of ROUTE_GEO_POINTS) {
+        if (sample.t > maxT + 1e-4) break;
+        const p = projectGeo(sample.lat, sample.lng, view, sample.altitude);
+        if (p.cosC >= -0.08) {
+          d += `${penDown ? ' L ' : 'M '}${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+          penDown = true;
+        } else {
+          penDown = false;
+        }
+      }
+      // Append exact current tip for smooth contrail extension
+      if (maxT > 0 && maxT < 1) {
+        const tipGeo = slerpGeo(SRI_LANKA, PERTH, maxT);
+        const tipAlt = 1 + 0.13 * Math.sin(Math.PI * maxT);
+        const tip = projectGeo(tipGeo.lat, tipGeo.lng, view, tipAlt);
+        if (tip.cosC >= -0.08) {
+          d += `${penDown ? ' L ' : 'M '}${tip.x.toFixed(1)} ${tip.y.toFixed(1)}`;
+        }
+      }
+      return d;
+    };
+
+    const previewPathD = buildPathD(1);
+    const activeContrailD = flightProgress > 0.005 ? buildPathD(flightProgress) : '';
+
+    const t = clamp(flightProgress, 0, 1);
+    const tNext = Math.min(1, t + 0.015);
+    const tPrev = Math.max(0, t - 0.015);
+    const planeGeo = slerpGeo(SRI_LANKA, PERTH, t);
+    const planeAlt = 1 + 0.13 * Math.sin(Math.PI * t);
+    const planePt = projectGeo(planeGeo.lat, planeGeo.lng, view, planeAlt);
+
+    const pA = projectGeo(
+      slerpGeo(SRI_LANKA, PERTH, tPrev).lat,
+      slerpGeo(SRI_LANKA, PERTH, tPrev).lng,
+      view,
+      1 + 0.13 * Math.sin(Math.PI * tPrev),
+    );
+    const pB = projectGeo(
+      slerpGeo(SRI_LANKA, PERTH, tNext).lat,
+      slerpGeo(SRI_LANKA, PERTH, tNext).lng,
+      view,
+      1 + 0.13 * Math.sin(Math.PI * tNext),
+    );
+    const planeAngle = Math.atan2(pB.y - pA.y, pB.x - pA.x) * (180 / Math.PI);
+
+    return { start, end, previewPathD, activeContrailD, planePt, planeAngle };
+  }, [view, flightProgress]);
+
+  const isViewMoved =
+    Math.abs(view.lat - DEFAULT_VIEW.lat) > 1.2 ||
+    Math.abs(shortestLngDelta(view.lng, DEFAULT_VIEW.lng)) > 1.2 ||
+    Math.abs(view.zoom - DEFAULT_VIEW.zoom) > 0.04;
+
+  const spriteScale = clamp(Math.pow(view.zoom, 0.7), 0.85, 1.55);
+  const kmFlown = Math.round(flightProgress * TOTAL_DISTANCE_KM);
 
   return (
     <div className="scene-safe-padding relative flex h-full w-full flex-col justify-between overflow-hidden bg-[#050814]">
@@ -505,7 +890,7 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
       </div>
 
       {/* Top Flight Telemetry Bar */}
-      <header className="relative z-10 flex items-center justify-between border-b border-white/10 pb-2.5">
+      <header className="relative z-10 flex items-center justify-between border-b border-white/10 pb-2">
         <div className="flex items-center gap-2">
           <span className="h-1.5 w-1.5 rounded-full bg-[#FACC15] shadow-[0_0_8px_#FACC15]" />
           <span className="font-telemetry text-[10px] tracking-[0.2em] text-[#E7D4A3]/85 uppercase">
@@ -522,7 +907,7 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
       </header>
 
       {/* Main Stage: Either Interactive Globe or Reunited Couple Reveal */}
-      <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center py-1.5 sm:py-2">
+      <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center py-1 sm:py-2">
         <AnimatePresence mode="wait">
           {phase !== 'arrived' ? (
             <motion.div
@@ -533,35 +918,37 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
               transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
               className="flex w-full flex-col items-center"
             >
-              {/* Title */}
-              <div className="mb-2.5 text-center sm:mb-3">
-                <h2 className="font-editorial text-[26px] leading-tight font-semibold text-white sm:text-[28px]">
+              {/* Title + Subtle Interaction Hint */}
+              <div className="mb-1.5 text-center sm:mb-2.5">
+                <h2 className="font-editorial text-[24px] leading-tight font-semibold text-white sm:text-[28px]">
                   Across the Indian Ocean
                 </h2>
-                <p className="mt-0.5 text-xs text-[#E7D4A3]/80">
-                  Sri Lanka to Perth, Australia
+                <p className="mt-0.5 text-[11px] text-[#E7D4A3]/80 sm:text-xs">
+                  Drag to spin • Pinch or scroll to zoom
                 </p>
               </div>
 
-              {/* Realistic Globe Container (scales cleanly on short 640px & tall 932px screens) */}
+              {/* Interactive 3D Globe Viewport (touch-action: none on globe area only) */}
               <div
-                className="relative aspect-square w-[min(82vw,336px,46dvh)] rounded-full"
-                style={{
-                  boxShadow:
-                    '0 0 54px rgba(56, 189, 248, 0.24), 0 0 18px rgba(231, 212, 163, 0.12)',
-                }}
+                ref={globeContainerRef}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUpOrCancel}
+                onPointerCancel={handlePointerUpOrCancel}
+                className="relative aspect-square w-[min(90vw,360px,50dvh)] cursor-grab overflow-hidden rounded-[28px] active:cursor-grabbing"
+                style={{ touchAction: 'none' }}
               >
-                <EarthGlobeCanvas />
+                <EarthGlobeCanvas view={view} />
 
-                {/* SVG Flight Path, Contrail & F1 Mini Plane */}
+                {/* SVG Flight Path, Contrail & Ground Dots (projected live with globe view) */}
                 <svg
                   viewBox={`0 0 ${GLOBE_VIEW} ${GLOBE_VIEW}`}
-                  className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+                  className="pointer-events-none absolute inset-0 h-full w-full"
                 >
                   <defs>
                     <linearGradient id="contrailGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#E10600" stopOpacity="0.9" />
-                      <stop offset="55%" stopColor="#FACC15" stopOpacity="0.95" />
+                      <stop offset="0%" stopColor="#E10600" stopOpacity="0.95" />
+                      <stop offset="55%" stopColor="#FACC15" stopOpacity="0.98" />
                       <stop offset="100%" stopColor="#FFFFFF" stopOpacity="1" />
                     </linearGradient>
                     <filter id="glowLine">
@@ -574,154 +961,221 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
                   </defs>
 
                   {/* Dashed preview route */}
-                  <path
-                    d={route.pathD}
-                    fill="none"
-                    stroke="rgba(231, 212, 163, 0.35)"
-                    strokeWidth="1.5"
-                    strokeDasharray="4 5"
-                  />
-
-                  {/* Animated glowing F1 slipstream contrail */}
-                  {phase === 'flying' && (
-                    <motion.path
-                      d={route.pathD}
+                  {projected.previewPathD && (
+                    <path
+                      d={projected.previewPathD}
                       fill="none"
-                      stroke="url(#contrailGrad)"
-                      strokeWidth="3"
-                      strokeLinecap="round"
-                      filter="url(#glowLine)"
-                      initial={{ pathLength: 0, opacity: 0.9 }}
-                      animate={{ pathLength: 1, opacity: 1 }}
-                      transition={{ duration: 2.5, ease: [0.37, 0, 0.63, 1] }}
+                      stroke="rgba(231, 212, 163, 0.42)"
+                      strokeWidth="1.6"
+                      strokeDasharray="4 5"
                     />
                   )}
 
-                  {/* Ground pin dots */}
-                  <circle
-                    cx={route.start.x}
-                    cy={route.start.y}
-                    r="4"
-                    fill="#FACC15"
-                    stroke="#090D1A"
-                    strokeWidth="1.5"
-                  />
-                  <circle
-                    cx={route.end.x}
-                    cy={route.end.y}
-                    r="4.5"
-                    fill="#E10600"
-                    stroke="#FACC15"
-                    strokeWidth="1.5"
-                  />
+                  {/* Animated glowing F1 slipstream contrail */}
+                  {phase === 'flying' && projected.activeContrailD && (
+                    <path
+                      d={projected.activeContrailD}
+                      fill="none"
+                      stroke="url(#contrailGrad)"
+                      strokeWidth="3.2"
+                      strokeLinecap="round"
+                      filter="url(#glowLine)"
+                    />
+                  )}
+
+                  {/* Sri Lanka ground beacon dot */}
+                  {projected.start.opacity > 0 && (
+                    <g opacity={projected.start.opacity}>
+                      <ellipse
+                        cx={projected.start.x}
+                        cy={projected.start.y + 1}
+                        rx={11 * spriteScale}
+                        ry={4 * spriteScale}
+                        fill="rgba(5, 8, 20, 0.55)"
+                      />
+                      <circle
+                        cx={projected.start.x}
+                        cy={projected.start.y}
+                        r={3.5 * Math.min(1.25, spriteScale)}
+                        fill="#FACC15"
+                        stroke="#090D1A"
+                        strokeWidth="1.4"
+                      />
+                    </g>
+                  )}
+
+                  {/* Perth ground beacon dot */}
+                  {projected.end.opacity > 0 && (
+                    <g opacity={projected.end.opacity}>
+                      <ellipse
+                        cx={projected.end.x}
+                        cy={projected.end.y + 1}
+                        rx={10 * spriteScale}
+                        ry={3.8 * spriteScale}
+                        fill="rgba(5, 8, 20, 0.55)"
+                      />
+                      <circle
+                        cx={projected.end.x}
+                        cy={projected.end.y}
+                        r={4 * Math.min(1.25, spriteScale)}
+                        fill="#E10600"
+                        stroke="#FACC15"
+                        strokeWidth="1.4"
+                      />
+                    </g>
+                  )}
 
                   {/* Touchdown ripple in Perth */}
-                  {showTouchdown && (
+                  {showTouchdown && projected.end.opacity > 0 && (
                     <motion.circle
-                      cx={route.end.x}
-                      cy={route.end.y}
+                      cx={projected.end.x}
+                      cy={projected.end.y}
                       r="6"
                       fill="none"
                       stroke="#FACC15"
                       strokeWidth="2.5"
                       initial={{ r: 6, opacity: 1 }}
-                      animate={{ r: 34, opacity: 0 }}
-                      transition={{ duration: 0.55, ease: 'easeOut' }}
+                      animate={{ r: 36, opacity: 0 }}
+                      transition={{ duration: 0.52, ease: 'easeOut' }}
                     />
                   )}
                 </svg>
 
-                {/* Sri Lanka Pin — Munchkin (Artwork Portrait Badge, interactive button) */}
-                {phase === 'ready' && (
+                {/* Sri Lanka — Full-Body Munchkin Cutout Standing on the Globe (hidden while flying) */}
+                {phase === 'ready' && projected.start.opacity > 0.01 && (
                   <div
-                    className="absolute z-20 -translate-x-1/2 -translate-y-1/2"
+                    className="absolute z-20"
                     style={{
-                      left: `${(route.start.x / GLOBE_VIEW) * 100}%`,
-                      top: `${(route.start.y / GLOBE_VIEW) * 100}%`,
+                      left: `${(projected.start.x / GLOBE_VIEW) * 100}%`,
+                      top: `${(projected.start.y / GLOBE_VIEW) * 100}%`,
+                      opacity: projected.start.opacity,
+                      pointerEvents: projected.start.cosC > 0.08 ? 'auto' : 'none',
+                      transform: `translate(-50%, -92%) scale(${spriteScale})`,
+                      transformOrigin: '50% 92%',
                     }}
                   >
                     <motion.button
                       type="button"
-                      onClick={handleStartFlight}
-                      whileTap={{ scale: 0.92 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (dragDistanceRef.current > 8) return;
+                        handleStartFlight();
+                      }}
+                      whileTap={{ scale: 0.94 }}
                       aria-label="Tap Munchkin in Sri Lanka to fly to Cookie in Perth"
                       className="group relative flex flex-col items-center touch-manipulation focus:outline-none"
                     >
-                      {/* Pulsing gold radar halo */}
+                      {/* Pulsing "Tap Munchkin" prompt above/around her */}
                       <motion.span
-                        aria-hidden="true"
-                        className="absolute -inset-2.5 rounded-full border-2 border-[#FACC15]/75"
-                        animate={{ scale: [0.92, 1.38], opacity: [0.85, 0] }}
-                        transition={{
-                          duration: 1.65,
-                          repeat: Infinity,
-                          ease: 'easeOut',
+                        animate={{ y: [0, -3, 0], opacity: [0.88, 1, 0.88] }}
+                        transition={{ duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
+                        className="mb-0.5 rounded-full border border-[#FACC15]/70 bg-[#090D1A]/90 px-2 py-0.5 font-telemetry text-[8.5px] font-semibold tracking-wider text-[#FACC15] shadow-[0_4px_14px_rgba(250,204,21,0.38)] uppercase whitespace-nowrap"
+                      >
+                        Tap Munchkin
+                      </motion.span>
+
+                      {/* Gentle waving/hopping bounce & breathing sway */}
+                      <motion.div
+                        animate={{
+                          y: [0, -5, 0, -2.5, 0],
+                          rotate: [-2.2, 3.2, -1.8, 2.6, -2.2],
+                          scale: [1, 1.03, 0.99, 1.02, 1],
                         }}
-                      />
-                      <span className="relative h-14 w-14 overflow-hidden rounded-full border-2 border-[#FACC15] bg-[#090D1A] shadow-[0_0_20px_rgba(250,204,21,0.55)]">
-                        <img
-                          src={ASSETS.munchkinPin}
-                          alt="Munchkin in Sri Lanka"
-                          className="h-full w-full object-cover"
+                        transition={{
+                          duration: 2.2,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        }}
+                        style={{ transformOrigin: '50% 95%' }}
+                        className="relative"
+                      >
+                        {/* Subtle golden aura behind feet/body */}
+                        <motion.span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-1 bottom-0 h-5 rounded-full bg-[#FACC15]/30 blur-[8px]"
+                          animate={{ opacity: [0.35, 0.75, 0.35], scale: [0.9, 1.15, 0.9] }}
+                          transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
                         />
-                      </span>
-                      <span className="mt-1 rounded-full border border-[#FACC15]/45 bg-[#090D1A]/90 px-2.5 py-0.5 font-telemetry text-[9px] font-semibold tracking-wider text-[#FACC15] shadow-md uppercase whitespace-nowrap">
-                        Sri Lanka • Tap
+                        <img
+                          src={ASSETS.munchkinFull}
+                          alt="Munchkin waving in Sri Lanka"
+                          draggable={false}
+                          className="relative h-[80px] w-auto max-w-none select-none drop-shadow-[0_6px_10px_rgba(0,0,0,0.72)] sm:h-[88px]"
+                        />
+                      </motion.div>
+
+                      <span className="-mt-0.5 rounded-full border border-[#FACC15]/45 bg-[#090D1A]/88 px-2 py-0.5 font-telemetry text-[8px] font-semibold tracking-wider text-[#E7D4A3] uppercase whitespace-nowrap">
+                        Sri Lanka
                       </span>
                     </motion.button>
                   </div>
                 )}
 
-                {/* Perth Pin — Cookie (Artwork Portrait Badge) */}
-                <div
-                  className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2"
-                  style={{
-                    left: `${(route.end.x / GLOBE_VIEW) * 100}%`,
-                    top: `${(route.end.y / GLOBE_VIEW) * 100}%`,
-                  }}
-                >
-                  <div className="relative flex flex-col items-center">
-                    <motion.span
-                      aria-hidden="true"
-                      className="absolute -inset-1.5 rounded-full border border-[#E7D4A3]/55"
-                      animate={{ scale: [1, 1.24, 1], opacity: [0.5, 0.15, 0.5] }}
-                      transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
-                    />
-                    <span className="relative h-12 w-12 overflow-hidden rounded-full border-2 border-[#E7D4A3] bg-[#090D1A] shadow-[0_0_16px_rgba(231,212,163,0.45)]">
-                      <img
-                        src={ASSETS.cookiePin}
-                        alt="Cookie in Perth"
-                        className="h-full w-full object-cover"
-                      />
-                    </span>
-                    <span className="mt-1 rounded-full border border-white/20 bg-[#090D1A]/90 px-2 py-0.5 font-telemetry text-[9px] tracking-wider text-slate-200 uppercase whitespace-nowrap">
-                      Perth
-                    </span>
+                {/* Perth — Full-Body Cookie Cutout Standing on the Globe */}
+                {projected.end.opacity > 0.01 && (
+                  <div
+                    className="pointer-events-none absolute z-10"
+                    style={{
+                      left: `${(projected.end.x / GLOBE_VIEW) * 100}%`,
+                      top: `${(projected.end.y / GLOBE_VIEW) * 100}%`,
+                      opacity: projected.end.opacity,
+                      transform: `translate(-50%, -92%) scale(${spriteScale})`,
+                      transformOrigin: '50% 92%',
+                    }}
+                  >
+                    <div className="relative flex flex-col items-center">
+                      {/* Excited bounce & breathing sway */}
+                      <motion.div
+                        animate={{
+                          y: [0, -4.5, 0, -2.5, 0],
+                          rotate: [1.5, -2.2, 1.4, -1.8, 1.5],
+                          scale: [1, 1.025, 0.99, 1.02, 1],
+                        }}
+                        transition={{
+                          duration: 2.0,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        }}
+                        style={{ transformOrigin: '50% 95%' }}
+                        className="relative"
+                      >
+                        <img
+                          src={ASSETS.cookieFull}
+                          alt="Cookie waiting in Perth"
+                          draggable={false}
+                          className="relative h-[78px] w-auto max-w-none select-none drop-shadow-[0_6px_10px_rgba(0,0,0,0.72)] sm:h-[86px]"
+                        />
+                      </motion.div>
+                      <span className="-mt-0.5 rounded-full border border-white/25 bg-[#090D1A]/88 px-2 py-0.5 font-telemetry text-[8px] tracking-wider text-slate-200 uppercase whitespace-nowrap">
+                        Perth
+                      </span>
+                    </div>
                   </div>
-                </div>
+                )}
 
-                {/* Flying F1-Themed Mini Plane + Munchkin Cockpit Badge */}
-                {phase === 'flying' && (
+                {/* Flying F1-Themed Mini Plane + Munchkin On Board (projected live on 3D arc) */}
+                {phase === 'flying' && projected.planePt.opacity > 0.01 && (
                   <div
                     className="pointer-events-none absolute z-30"
                     style={{
-                      left: `${(planePos.x / GLOBE_VIEW) * 100}%`,
-                      top: `${(planePos.y / GLOBE_VIEW) * 100}%`,
-                      transform: 'translate(-50%, -50%)',
+                      left: `${(projected.planePt.x / GLOBE_VIEW) * 100}%`,
+                      top: `${(projected.planePt.y / GLOBE_VIEW) * 100}%`,
+                      opacity: projected.planePt.opacity,
+                      transform: `translate(-50%, -50%) scale(${clamp(spriteScale, 0.9, 1.35)})`,
                     }}
                   >
                     <div className="relative flex items-center justify-center">
-                      {/* Sleek F1 Navy / Red / Yellow Mini Plane SVG rotated along curve tangent */}
+                      {/* Sleek F1 Navy / Red / Yellow Mini Plane SVG rotated along live projected tangent */}
                       <div
                         style={{
-                          transform: `rotate(${planePos.angle}deg)`,
+                          transform: `rotate(${projected.planeAngle}deg)`,
                         }}
                       >
                         <svg
-                          width="56"
-                          height="44"
+                          width="60"
+                          height="46"
                           viewBox="0 0 64 48"
-                          className="drop-shadow-[0_6px_12px_rgba(0,0,0,0.75)]"
+                          className="drop-shadow-[0_6px_12px_rgba(0,0,0,0.78)]"
                         >
                           {/* Rear F1 spoiler / tailplane */}
                           <path d="M5 17 L15 20 L15 28 L5 31 Z" fill="#E10600" />
@@ -758,17 +1212,32 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
                         </svg>
                       </div>
 
-                      {/* Munchkin's actual circular artwork portrait riding on board */}
-                      <div className="absolute -top-5 left-1/2 h-9 w-9 -translate-x-1/2 overflow-hidden rounded-full border-2 border-[#FACC15] bg-[#090D1A] shadow-[0_0_14px_rgba(250,204,21,0.75)]">
-                        <img
-                          src={ASSETS.munchkinPin}
-                          alt="Munchkin flying"
-                          className="h-full w-full object-cover"
-                        />
-                      </div>
+                      {/* Full-body mini Munchkin riding on top of her F1 jet */}
+                      <img
+                        src={ASSETS.munchkinFull}
+                        alt="Munchkin flying to Perth"
+                        draggable={false}
+                        className="absolute -top-8 left-1/2 h-11 w-auto max-w-none -translate-x-1/2 select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)]"
+                      />
                     </div>
                   </div>
                 )}
+
+                {/* Compact Reset / Recenter Globe Control */}
+                <button
+                  type="button"
+                  data-globe-control="reset"
+                  onClick={handleResetView}
+                  aria-label="Reset globe view to Sri Lanka and Perth"
+                  className={`absolute top-2 right-2 z-30 inline-flex min-h-[36px] touch-manipulation items-center gap-1.5 rounded-full border px-2.5 py-1 font-telemetry text-[9.5px] tracking-wider uppercase backdrop-blur-md transition-colors ${
+                    isViewMoved
+                      ? 'border-[#FACC15]/60 bg-[#090D1A]/85 text-[#FACC15] shadow-[0_4px_16px_rgba(250,204,21,0.2)]'
+                      : 'border-white/15 bg-[#090D1A]/65 text-slate-300 hover:border-white/30 hover:text-white'
+                  }`}
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Reset</span>
+                </button>
               </div>
             </motion.div>
           ) : (
@@ -831,7 +1300,7 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
                 type="button"
                 whileTap={{ scale: 0.94 }}
                 onClick={handleStartFlight}
-                className="shrink-0 rounded-xl border border-[#FACC15]/45 bg-[#FACC15]/15 px-3 py-2 font-telemetry text-[10px] font-semibold tracking-wider text-[#FACC15] uppercase touch-manipulation hover:bg-[#FACC15]/25"
+                className="shrink-0 min-h-[40px] rounded-xl border border-[#FACC15]/45 bg-[#FACC15]/15 px-3 py-2 font-telemetry text-[10px] font-semibold tracking-wider text-[#FACC15] uppercase touch-manipulation hover:bg-[#FACC15]/25"
               >
                 Fly
               </motion.button>
@@ -852,7 +1321,7 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
               <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-[#E10600] via-[#FACC15] to-[#E7D4A3] transition-[width] duration-75"
-                  style={{ width: `${Math.round(planePos.progress * 100)}%` }}
+                  style={{ width: `${Math.round(flightProgress * 100)}%` }}
                 />
               </div>
             </motion.div>
