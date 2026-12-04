@@ -134,7 +134,7 @@ export function LettersCouponsScene({
                     <Mail className="h-3 w-3" />
                     <span>{letter.envelopeTag}</span>
                   </div>
-                  <h2 className="mt-0.5 font-editorial text-[21px] leading-snug font-semibold text-white group-hover:text-[#FEF08A] transition-colors">
+                  <h2 className="mt-0.5 font-editorial text-[21px] leading-snug font-semibold text-white transition-colors group-hover:text-[#FEF08A]">
                     {letter.title}
                   </h2>
                   <p className="mt-0.5 line-clamp-1 text-xs text-slate-400">
@@ -166,11 +166,11 @@ export function LettersCouponsScene({
                 <span className="font-telemetry text-[9px] tracking-[0.18em] text-[#FACC15]/90 uppercase">
                   {PIT_STOP_COUPONS_META.tag}
                 </span>
-                <span className="rounded-full border border-[#FACC15]/35 bg-[#FACC15]/12 px-2 py-0.5 font-telemetry text-[9px] font-semibold tabular-nums text-[#FEF08A]">
+                <span className="shrink-0 rounded-full border border-[#FACC15]/35 bg-[#FACC15]/12 px-2 py-0.5 font-telemetry text-[9px] font-semibold tabular-nums text-[#FEF08A]">
                   {claimedCount}/{PIT_STOP_COUPONS.length} Claimed
                 </span>
               </div>
-              <h2 className="mt-0.5 font-editorial text-[21px] leading-snug font-semibold text-white group-hover:text-[#FEF08A] transition-colors">
+              <h2 className="mt-0.5 font-editorial text-[21px] leading-snug font-semibold text-white transition-colors group-hover:text-[#FEF08A]">
                 {PIT_STOP_COUPONS_META.title}
               </h2>
               <p className="mt-0.5 line-clamp-1 text-xs text-slate-400">
@@ -239,26 +239,23 @@ export function LettersCouponsScene({
                 </div>
 
                 {/* Scrollable Letter Content */}
-                <div className="keepsake-scroll keepsake-readable flex-1 overflow-y-auto px-6 py-5 select-text">
-                  <h3 className="font-editorial text-[28px] leading-tight font-semibold text-white">
+                <div className="keepsake-scroll keepsake-readable flex-1 overflow-y-auto px-5 py-5 select-text sm:px-6">
+                  <h3 className="font-editorial text-[26px] leading-tight font-semibold text-white sm:text-[28px]">
                     {activeLetter.title}
                   </h3>
                   <div className="my-3 h-px w-16 bg-gradient-to-r from-[#E7D4A3]/70 to-transparent" />
 
-                  <p className="font-editorial text-xl italic text-[#E7D4A3]">
+                  <p className="font-editorial text-xl text-[#E7D4A3]">
                     {activeLetter.salutation}
                   </p>
 
-                  <div className="mt-4 space-y-4 text-[14.5px] leading-7 text-slate-200">
-                    {activeLetter.paragraphs.map((paragraph, pIdx) => (
-                      <p key={pIdx}>{paragraph}</p>
-                    ))}
+                  <div className="mt-4 whitespace-pre-line text-[14.5px] leading-7 text-slate-200">
+                    {activeLetter.body}
                   </div>
 
                   <div className="mt-6 border-t border-white/10 pt-4">
-                    <p className="text-xs text-slate-400">{activeLetter.signOff}</p>
-                    <p className="mt-0.5 font-editorial text-2xl font-semibold italic text-[#FEF08A]">
-                      {activeLetter.signature}
+                    <p className="whitespace-pre-line font-editorial text-[20px] leading-snug font-medium text-[#FEF08A]">
+                      {activeLetter.closing}
                     </p>
                   </div>
                 </div>
@@ -351,9 +348,9 @@ export function LettersCouponsScene({
                             : 'border-white/12 bg-[#10172A]/80 hover:border-[#E7D4A3]/40'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="rounded-md border border-white/12 bg-white/5 px-2 py-0.5 font-telemetry text-[10px] font-semibold tracking-wider text-[#E7D4A3]">
-                            {coupon.code}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="max-w-full rounded-md border border-[#E7D4A3]/20 bg-white/5 px-2 py-0.5 font-telemetry text-[9.5px] font-semibold tracking-wide text-[#E7D4A3]">
+                            {coupon.category}
                           </span>
 
                           {isClaimed ? (
@@ -362,13 +359,13 @@ export function LettersCouponsScene({
                               initial={{ scale: 1.45, rotate: -14, opacity: 0 }}
                               animate={{ scale: 1, rotate: -6, opacity: 1 }}
                               transition={{ type: 'spring', stiffness: 420, damping: 22 }}
-                              className="inline-flex items-center gap-1 rounded-full border border-[#FACC15]/80 bg-[#E10600]/85 px-2.5 py-0.5 font-telemetry text-[10px] font-bold tracking-[0.14em] text-[#FEF08A] shadow-[0_4px_14px_rgba(225,6,0,0.45)] uppercase"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#FACC15]/80 bg-[#E10600]/85 px-2.5 py-0.5 font-telemetry text-[10px] font-bold tracking-[0.14em] text-[#FEF08A] shadow-[0_4px_14px_rgba(225,6,0,0.45)] uppercase"
                             >
                               <Check className="h-3 w-3" />
                               Redeemed
                             </motion.span>
                           ) : (
-                            <span className="rounded-full border border-[#E7D4A3]/30 bg-[#E7D4A3]/10 px-2.5 py-0.5 font-telemetry text-[10px] tracking-wider text-[#E7D4A3] uppercase">
+                            <span className="shrink-0 rounded-full border border-[#E7D4A3]/30 bg-[#E7D4A3]/10 px-2.5 py-0.5 font-telemetry text-[10px] tracking-wider text-[#E7D4A3] uppercase">
                               Tap to Claim
                             </span>
                           )}
@@ -380,9 +377,9 @@ export function LettersCouponsScene({
                         <p className="mt-1 text-xs leading-relaxed text-slate-300">
                           {coupon.description}
                         </p>
-                        <div className="mt-3 flex items-center justify-between border-t border-dashed border-white/12 pt-2 font-telemetry text-[10px] text-slate-400">
+                        <div className="mt-3 flex items-center justify-between gap-2 border-t border-dashed border-white/12 pt-2 font-telemetry text-[10px] text-slate-400">
                           <span>{coupon.validityLabel}</span>
-                          <span className={isClaimed ? 'text-[#4ADE80]' : 'text-slate-500'}>
+                          <span className={isClaimed ? 'font-semibold text-[#4ADE80]' : 'text-slate-400'}>
                             {isClaimed ? 'CLAIMED' : 'AVAILABLE'}
                           </span>
                         </div>
@@ -394,7 +391,7 @@ export function LettersCouponsScene({
                 {/* Footer */}
                 <div className="flex items-center justify-between border-t border-white/10 bg-[#090D1A]/75 px-5 py-3">
                   <span className="font-telemetry text-[11px] tabular-nums text-[#E7D4A3]">
-                    {claimedCount} of {PIT_STOP_COUPONS.length} Redeemed
+                    {claimedCount} of {PIT_STOP_COUPONS.length} Claimed
                   </span>
                   <button
                     type="button"

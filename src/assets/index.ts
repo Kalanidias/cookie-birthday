@@ -1,21 +1,28 @@
 import hugCharactersImg from './hug-characters.jpeg';
 import globeCoupleImg from './globe-couple.jpeg';
-import cakeWalkImg from './cake-walk.jpeg';
 import f1CarImg from './f1-car.jpeg';
-import munchkinPinImg from './munchkin-pin.jpg';
-import cookiePinImg from './cookie-pin.jpg';
 import munchkinFullImg from './munchkin-full.png';
 import cookieFullImg from './cookie-full.png';
+import cakeWalk1Img from './cake-walk1.jpeg';
+import cakeWalk2Img from './cake-walk2.jpeg';
+import cakeWalk3Img from './cake-walk3.jpeg';
+import cakeWalk4Img from './cake-walk4.jpeg';
+
+export const CAKE_WALK_FRAMES = [
+  cakeWalk1Img,
+  cakeWalk2Img,
+  cakeWalk3Img,
+  cakeWalk4Img,
+] as const;
 
 export const ASSETS = {
   hugCharacters: hugCharactersImg,
   globeCouple: globeCoupleImg,
-  cakeWalk: cakeWalkImg,
   f1Car: f1CarImg,
-  munchkinPin: munchkinPinImg,
-  cookiePin: cookiePinImg,
   munchkinFull: munchkinFullImg,
   cookieFull: cookieFullImg,
+  cakeWalkFrames: CAKE_WALK_FRAMES,
+  cakeWalkStatic: cakeWalk4Img,
 } as const;
 
 /** Scene 1 assets decoded immediately on initial paint */
@@ -24,14 +31,12 @@ export const PRIORITY_ASSET_URLS: readonly string[] = [
   ASSETS.f1Car,
 ];
 
-/** Scenes 2–4 assets preloaded smoothly in background after Scene 1 paints */
+/** Scenes 2–4 assets preloaded smoothly in background after Scene 1 paints (including all 4 walk frames) */
 export const DEFERRED_ASSET_URLS: readonly string[] = [
   ASSETS.munchkinFull,
   ASSETS.cookieFull,
-  ASSETS.munchkinPin,
-  ASSETS.cookiePin,
   ASSETS.globeCouple,
-  ASSETS.cakeWalk,
+  ...CAKE_WALK_FRAMES,
 ];
 
 export const PRELOAD_ASSET_URLS: readonly string[] = [

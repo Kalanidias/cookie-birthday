@@ -12,22 +12,20 @@ export interface BirthdayLetter {
   badgeLabel: string;
   accentColor: 'gold' | 'crimson' | 'champagne';
   salutation: string;
-  paragraphs: readonly string[];
-  signOff: string;
-  signature: string;
+  body: string;
+  closing: string;
 }
 
 export interface PitStopCoupon {
   id: string;
-  code: string;
+  category: string;
   title: string;
   description: string;
   validityLabel: string;
 }
 
 /**
- * All Scene 5 letters and coupons live here so you can customize any message,
- * salutation, signature, or birthday perk in one clean place.
+ * Scene 5 keepsake letters and Pit Stop Coupons.
  */
 export const BIRTHDAY_LETTERS: readonly BirthdayLetter[] = [
   {
@@ -37,14 +35,16 @@ export const BIRTHDAY_LETTERS: readonly BirthdayLetter[] = [
     subtitle: 'A keepsake letter for your newest lap around the sun.',
     badgeLabel: '24',
     accentColor: 'gold',
-    salutation: 'Dearest Cookie,',
-    paragraphs: [
-      'Happy 24th birthday to my favorite person in the whole world. Turning 24 feels like the start of an exciting new championship season, and nobody deserves a year filled with calm mornings, big wins, and endless laughter more than you.',
-      'Since the very first day we started talking, you have brought so much warmth, steady kindness, and quiet joy into my life. I love the way you think, the way you care so genuinely, and the way even the simplest conversation with you makes an ordinary day feel special.',
-      'I am endlessly proud of the person you are becoming. May year 24 bring you new adventures, effortless peace of mind, and every good thing your heart has been wishing for. Thank you for being you, Cookie.',
-    ],
-    signOff: 'With all my love, always,',
-    signature: 'Munchkin',
+    salutation: 'My dearest Cookie, ♥️',
+    body: `Happy 24th birthday to my favorite person in the whole world! Turning 24 feels like the start of a whole new championship season for you, and honestly, nobody deserves a year filled with calm mornings, big wins, and endless laughter more than you do.
+
+Since the very first day we started talking, you've brought so much warmth, kindness, and happiness into my life. You are truly the most amazing human being. I love the way you think, the way you care so deeply for the people you love, and how even the simplest conversation with you makes an ordinary day feel so special.
+
+Seeing you thrive and grow makes me endlessly proud of the person you're becoming. I hope year 24 brings you new adventures, peace of mind, and all the good things your heart has been wishing for. Thank you for just being you, Cookie.
+
+I love you to infinity and beyond! ♥️`,
+    closing: `Always yours,
+Your sweet little cute munchkin 😘♥️`,
   },
   {
     id: 'team-radio-p1',
@@ -53,14 +53,16 @@ export const BIRTHDAY_LETTERS: readonly BirthdayLetter[] = [
     subtitle: 'Copy, Cookie — purple sectors in every single category.',
     badgeLabel: 'P1',
     accentColor: 'crimson',
-    salutation: 'Radio check — loud and clear, Cookie,',
-    paragraphs: [
-      'Just jumping on team radio to let you know the telemetry is in, and you have taken pole position by a full lap. From your sense of humor to your patience and thoughtfulness, you set purple sectors without even trying.',
-      'Even on the chaotic days when the weather shifts out of nowhere, you stay calm on the racing line and somehow know the exact thing to say to make me smile. That kind of steady energy is rare, and I appreciate every second of it.',
-      'No matter what the calendar looks like this year, consider this your official championship trophy: you are effortlessly, indisputably P1 in my world. Simply lovely.',
-    ],
-    signOff: 'P1, Cookie. P1.',
-    signature: 'Your #1 Race Engineer, Munchkin',
+    salutation: 'Radio check — loud and clear, Cookie! 🏎️💨',
+    body: `Just jumping on team radio to let you know the telemetry is in, and you've officially taken pole position by a full lap. From your sense of humor to your patience and how thoughtful you always are, you set purple sectors without even trying.
+
+Even on the chaotic days when everything shifts out of nowhere, you stay so calm on the racing line and somehow always know the exact right thing to say to make me smile. That kind of steady energy is so rare, and I appreciate every single second of it.
+
+No matter what this year looks like, consider this your official championship trophy: you are effortlessly P1 in my world. Simply lovely. 😉
+
+P1, Cookie. P1. 🏆♥️`,
+    closing: `Your #1 Race Engineer,
+Munchkin 😘`,
   },
   {
     id: 'miss-munchkin',
@@ -69,14 +71,16 @@ export const BIRTHDAY_LETTERS: readonly BirthdayLetter[] = [
     subtitle: 'A cozy pocket note whenever you want a quick smile.',
     badgeLabel: 'XO',
     accentColor: 'champagne',
-    salutation: 'Hey Cookie,',
-    paragraphs: [
-      'If you opened this envelope, pause for five seconds, drop your shoulders, and take a slow breath. I hope this little note feels like a warm hug waiting right in your pocket whenever you need one.',
-      'Remember that even on busy, tiring, or quiet days, Munchkin is always in your corner cheering you on—probably smiling at something funny you said earlier and saving the next story to tell you.',
-      'Grab your favorite snack, put on something cozy, and message or call me whenever you feel like talking. You never have to wait for a reason—I am always happy to hear from you.',
-    ],
-    signOff: 'Sending the biggest hug,',
-    signature: 'Munchkin',
+    salutation: 'Hey my Cookie, 🤍',
+    body: `If you opened this envelope, pause for five seconds, drop your shoulders, and take a slow, deep breath. I hope this little note feels like a warm hug waiting right here whenever you need one.
+
+Even though we may be miles apart, remember that your Munchkin is always in your corner cheering you on—probably smiling at something funny you said earlier and saving up the next story to tell you.
+
+Grab your favorite snack, put on something cozy, and text or call me whenever you feel like talking. You never need a reason—I'm always, always so happy to hear from you.
+
+Sending you the biggest, tightest hug from all the way here! 🥰`,
+    closing: `Love you so much,
+Your sweet little cute munchkin ♥️`,
   },
 ];
 
@@ -89,35 +93,27 @@ export const PIT_STOP_COUPONS_META = {
 
 export const PIT_STOP_COUPONS: readonly PitStopCoupon[] = [
   {
-    id: 'movie-or-f1-pick',
-    code: 'PIT-01',
-    title: 'Veto-Free Movie or F1 Watch Pick',
+    id: 'movie-watch-party',
+    category: 'Movie & Watch Party',
+    title: 'Veto-Free Movie or Watch Pick',
     description:
-      'Complete pit-wall control over our next movie night, comfort rewatch, or Grand Prix session.',
+      'Full pit-wall control over our next movie night, comfort rewatch, or show/race session—picked by you, watched together with zero debate.',
     validityLabel: 'Valid anytime • No expiry',
   },
   {
-    id: 'favorite-snack-treat',
-    code: 'PIT-02',
-    title: 'Favorite Dessert & Snack Run',
+    id: 'free-pass-wish',
+    category: 'Free-Pass Wish (Anything You Want)',
+    title: 'Anything-You-Wish Wildcard',
     description:
-      'Redeemable for your favorite sweet treat, fresh cookies, or comfort snack—zero debate.',
+      'Redeemable for one custom request or wish of your choice—big or small, silly or sweet—pre-approved by Munchkin from the pit wall.',
     validityLabel: 'Valid anytime • No expiry',
   },
   {
-    id: 'cozy-hangout-pass',
-    code: 'PIT-03',
-    title: 'Undivided Cozy Hangout Pass',
+    id: 'extra-munchkin-time',
+    category: 'Extra Munchkin Time & Attention',
+    title: 'Uninterrupted Munchkin Call Pass',
     description:
-      'Long uninterrupted call, chill hangout, or late-night ramble whenever you want extra Munchkin time.',
-    validityLabel: 'Valid anytime • No expiry',
-  },
-  {
-    id: 'paddock-wildcard',
-    code: 'PIT-04',
-    title: 'Championship Wildcard Birthday Wish',
-    description:
-      'One custom birthday perk of your choice—pre-approved directly from your pit wall.',
+      'Claim a long, cozy video/voice call, a full rant/venting session, or extra dedicated time with me whenever you need a reset.',
     validityLabel: 'Valid anytime • No expiry',
   },
 ];
