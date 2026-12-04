@@ -1,0 +1,160 @@
+@import "tailwindcss";
+
+@theme {
+  /* Midnight Carbon-Navy Surfaces */
+  --color-midnight-950: #090D1A;
+  --color-midnight-900: #10172A;
+  --color-midnight-800: #17223B;
+
+  /* Cute & Classy Champagne Gold + F1 Racing Accents */
+  --color-champagne: #E7D4A3;
+  --color-championship: #FACC15;
+  --color-crimson: #E10600;
+  --color-pit-green: #22C55E;
+
+  /* Typography */
+  --font-serif: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    min-height: 100dvh;
+    width: 100%;
+    overflow-x: hidden;
+    background-color: #090D1A;
+    color: #F1F5F9;
+    font-family: var(--font-sans);
+    overscroll-behavior-x: none;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  img {
+    -webkit-user-drag: none;
+    -webkit-touch-callout: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+}
+
+.font-telemetry {
+  font-family: var(--font-mono);
+}
+
+/* Subtle dark carbon weave texture */
+.bg-carbon-weave {
+  background-color: #090D1A;
+  background-image:
+    radial-gradient(rgba(231, 212, 163, 0.045) 1px, transparent 0),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.025) 25%, transparent 25%),
+    linear-gradient(225deg, rgba(255, 255, 255, 0.025) 25%, transparent 25%),
+    linear-gradient(45deg, rgba(255, 255, 255, 0.025) 25%, transparent 25%),
+    linear-gradient(315deg, rgba(255, 255, 255, 0.025) 25%, transparent 25%);
+  background-position: 0 0, 8px 0, 8px 0, 0 0, 0 0;
+  background-size: 24px 24px, 16px 16px, 16px 16px, 16px 16px, 16px 16px;
+}
+
+/* Frosted keepsake glass utility */
+.glass-keepsake {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 23, 42, 0.8) 0%,
+    rgba(9, 13, 26, 0.9) 100%
+  );
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(231, 212, 163, 0.16),
+    0 18px 44px rgba(0, 0, 0, 0.5);
+}
+
+.glass-pill {
+  background: rgba(9, 13, 26, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(231, 212, 163, 0.22);
+}
+
+/* Full-bleed scene safe-area padding so backgrounds extend behind notch & home indicator while interactive controls stay clear */
+.scene-safe-padding {
+  padding-top: max(0.875rem, calc(env(safe-area-inset-top, 0px) + 0.5rem));
+  padding-bottom: max(0.875rem, calc(env(safe-area-inset-bottom, 0px) + 0.5rem));
+  padding-left: max(1.125rem, calc(env(safe-area-inset-left, 0px) + 0.75rem));
+  padding-right: max(1.125rem, calc(env(safe-area-inset-right, 0px) + 0.75rem));
+}
+
+.modal-safe-padding {
+  padding-top: max(1rem, calc(env(safe-area-inset-top, 0px) + 0.75rem));
+  padding-bottom: max(1rem, calc(env(safe-area-inset-bottom, 0px) + 0.75rem));
+  padding-left: max(1rem, calc(env(safe-area-inset-left, 0px) + 0.75rem));
+  padding-right: max(1rem, calc(env(safe-area-inset-right, 0px) + 0.75rem));
+}
+
+/* Smooth internal touch scrolling without triggering root pull-to-refresh */
+.keepsake-scroll {
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+.keepsake-readable {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
+
+.keepsake-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.keepsake-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.keepsake-scroll::-webkit-scrollbar-thumb {
+  background: rgba(231, 212, 163, 0.22);
+  border-radius: 999px;
+}
+
+/* Compact / short mobile screens (e.g. 360x640, 375x667 iPhone SE) */
+@media (max-height: 700px) {
+  .scene-safe-padding {
+    padding-top: max(0.625rem, calc(env(safe-area-inset-top, 0px) + 0.375rem));
+    padding-bottom: max(0.625rem, calc(env(safe-area-inset-bottom, 0px) + 0.375rem));
+  }
+
+  .compact-hug-frame {
+    height: 5.25rem;
+    width: 5.25rem;
+  }
+
+  .compact-keypad-btn {
+    min-height: 44px;
+  }
+
+  .compact-digit-slot {
+    height: 2.35rem;
+    width: 2.35rem;
+  }
+}
