@@ -10,6 +10,7 @@ import {
   CAKE_FRAME_REGISTRATION,
   CAKE_IMAGE_ASPECT_RATIO,
   CELEBRATION_FRAME_INDEX,
+  type FlameCoverPatch,
 } from '../data/cakeCalibration';
 import type { CandleAnchor } from '../types/scenes';
 
@@ -52,6 +53,65 @@ function segmentBlend(local: number): number {
   const t = Math.max(0, Math.min(1, local));
   if (t <= WALK_BLEND_START) return 0;
   return easeInOutCubic((t - WALK_BLEND_START) / (1 - WALK_BLEND_START));
+}
+
+function lerpAnchors(
+  from: readonly CandleAnchor[],
+  to: readonly CandleAnchor[],
+  t: number,
+): CandleAnchor[] {
+  return to.map((a, i) => {
+    const prev = from[i] ?? a;
+    return {
+      id: a.id,
+      xPercent: prev.xPercent + (a.xPercent - prev.xPercent) * t,
+      yPercent: prev.yPercent + (a.yPercent - prev.yPercent) * t,
+    };
+  });
+}
+
+function lerpCovers(
+  from: readonly FlameCoverPatch[],
+  to: readonly FlameCoverPatch[],
+  t: number,
+): FlameCoverPatch[] {
+  return to.map((a, i) => {
+    const prev = from[i] ?? a;
+    return {
+      ...a,
+      xPercent: prev.xPercent + (a.xPercent - prev.xPercent) * t,
+      yPercent: prev.yPercent + (a.yPercent - prev.yPercent) * t,
+      widthPercent: prev.widthPercent + (a.widthPercent - prev.widthPercent) * t,
+      heightPercent: prev.heightPercent + (a.heightPercent - prev.heightPercent) * t,
+    };
+  });
+}
+
+/** Registered per-frame wick tips — Y stays ~constant; X eases with cake depth */
+function sampleWalkAnchors(progress: number): CandleAnchor[] {
+  const p = Math.max(0, Math.min(1, progress));
+  const f = p * WALK_SEGMENTS;
+  const i0 = Math.min(WALK_SEGMENTS, Math.floor(f));
+  const i1 = Math.min(WALK_SEGMENTS, i0 + 1);
+  const local = segmentBlend(f - i0);
+  return lerpAnchors(
+    CAKE_FRAME_CANDLE_ANCHORS[i0],
+    CAKE_FRAME_CANDLE_ANCHORS[i1],
+    local,
+  );
+}
+
+function sampleWalkCovers(progress: number): FlameCoverPatch[] {
+  const p = Math.max(0, Math.min(1, progress));
+  const f = p * WALK_SEGMENTS;
+  const i0 = Math.min(WALK_SEGMENTS, Math.floor(f));
+  const i1 = Math.min(WALK_SEGMENTS, i0 + 1);
+  const local = segmentBlend(f - i0);
+  return lerpCovers(
+    CAKE_FRAME_FLAME_COVERS[i0],
+    CAKE_FRAME_FLAME_COVERS[i1],
+    local,
+  );
 }
 
 function preloadImages(urls: readonly string[]): Promise<void> {
@@ -104,22 +164,17 @@ export function CakeStage({
   const onWalkArriveRef = useRef(onWalkArrive);
   onWalkArriveRef.current = onWalkArrive;
 
-  // After frame registration, mid-wick is locked — use the stable frame-4 anchors
-  // for the whole walk so the overlay never jumps (blown-out keeps its own anchors).
+  // Per-frame registered wick tips (interpolated) — sit on the "2"/"4" candles
   const displayAnchors = useMemo(() => {
     if (calibratedAnchors) return calibratedAnchors;
     if (showBlownOut) return CAKE_BLOWN_OUT_ANCHORS.map((a) => ({ ...a }));
-    return CAKE_FRAME_CANDLE_ANCHORS[CELEBRATION_FRAME_INDEX].map((a) => ({
-      ...a,
-    }));
-  }, [calibratedAnchors, showBlownOut]);
+    return sampleWalkAnchors(walkProgress);
+  }, [calibratedAnchors, showBlownOut, walkProgress]);
 
-  const displayCovers = useMemo(() => {
-    // Covers track the same stable registered tips (frame 4)
-    return CAKE_FRAME_FLAME_COVERS[CELEBRATION_FRAME_INDEX].map((c) => ({
-      ...c,
-    }));
-  }, []);
+  const displayCovers = useMemo(
+    () => sampleWalkCovers(walkProgress),
+    [walkProgress],
+  );
 
   // Keep stage transform constant during walk so registered wick screen position
   // does not drift from a zoom/pan tween (body motion lives in the frame blend).
@@ -634,8 +689,7 @@ export function CakeStage({
                       />
                     </motion.div>
                   </motion.div>
-
-                  <div className="-mt-0.5 h-1.5 w-[2px] rounded-full bg-[#3A2416]" />
+                  {/* No extra stub while lit — flame base sits on the painted wick tip */}
                 </div>
               ) : (
                 <div
