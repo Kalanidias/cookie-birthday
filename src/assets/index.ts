@@ -7,6 +7,7 @@ import cakeWalk1Img from './cake-walk1.jpeg';
 import cakeWalk2Img from './cake-walk2.jpeg';
 import cakeWalk3Img from './cake-walk3.jpeg';
 import cakeWalk4Img from './cake-walk4.jpeg';
+import cakeBlownOutImg from './cake-blown-out.jpeg';
 
 export const CAKE_WALK_FRAMES = [
   cakeWalk1Img,
@@ -23,6 +24,7 @@ export const ASSETS = {
   cookieFull: cookieFullImg,
   cakeWalkFrames: CAKE_WALK_FRAMES,
   cakeWalkStatic: cakeWalk4Img,
+  cakeBlownOut: cakeBlownOutImg,
 } as const;
 
 /** Scene 1 assets decoded immediately on initial paint */
@@ -37,6 +39,7 @@ export const DEFERRED_ASSET_URLS: readonly string[] = [
   ASSETS.cookieFull,
   ASSETS.globeCouple,
   ...CAKE_WALK_FRAMES,
+  ASSETS.cakeBlownOut,
 ];
 
 export const PRELOAD_ASSET_URLS: readonly string[] = [

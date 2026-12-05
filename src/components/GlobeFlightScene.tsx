@@ -66,7 +66,8 @@ const SUN_DIR = (() => {
 const MIN_ZOOM = 0.88;
 const MAX_ZOOM = 2.4;
 const FLIGHT_DURATION_MS = 2700;
-const AUTO_ADVANCE_DELAY_MS = 3800;
+/** Great-circle Sri Lanka → Perth distance shown in the CMB ✈ PER readout */
+const ROUTE_KM = 5740;
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -471,7 +472,6 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
 
   const rafRef = useRef<number | null>(null);
   const focusRafRef = useRef<number | null>(null);
-  const advanceTimerRef = useRef<number | null>(null);
   const lastChimeRef = useRef(0);
 
   const playTravelChimeThrottled = useCallback((minGapMs = 420) => {
@@ -749,25 +749,14 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
   };
 
   useEffect(() => {
-    if (phase !== 'arrived') return;
-    advanceTimerRef.current = window.setTimeout(() => {
-      onContinue();
-    }, AUTO_ADVANCE_DELAY_MS);
-
-    return () => {
-      if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current);
-    };
-  }, [phase, onContinue]);
-
-  useEffect(() => {
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       if (focusRafRef.current) cancelAnimationFrame(focusRafRef.current);
-      if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current);
     };
   }, []);
 
-  const kmCovered = Math.round(progress * 5740);
+  // Remaining distance: 5740 km before takeoff → 0 km on arrival (eased with flight progress)
+  const kmRemaining = Math.round(ROUTE_KM * (1 - progress));
   const spriteBaseHeight = clamp(Math.round(stageSize * 0.255), 76, 98);
 
   const slLight = getCharacterLighting(slProj, view.zoom);
@@ -808,7 +797,7 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
         <div className="flex items-center gap-2">
           <Globe2 className="h-3.5 w-3.5 text-[#E7D4A3]" />
           <span className="font-telemetry text-[10px] tracking-[0.2em] text-[#E7D4A3]/90 uppercase">
-            CMB ✈ PER // {kmCovered.toLocaleString()} KM
+            CMB ✈ PER // {kmRemaining.toLocaleString()} KM
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -1318,7 +1307,6 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
             animate={{ opacity: 1, y: 0 }}
             whileTap={{ scale: 0.97 }}
             onClick={() => {
-              if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current);
               onContinue();
             }}
             className="flex min-h-[50px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl border border-[#E7D4A3]/45 bg-gradient-to-r from-[#E10600] to-[#B90500] px-5 text-sm font-semibold text-white shadow-[0_12px_28px_rgba(225,6,0,0.4)]"

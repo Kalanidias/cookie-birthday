@@ -8,15 +8,15 @@ import starlightUrl from './starlight.mp4';
 export type SceneMusicTheme = 'vault' | 'globe' | 'championship' | 'letters';
 export type BedMode = 'none' | 'starlight' | 'procedural';
 
-const STORAGE_KEY = 'cookie-birthday-audio-v4';
-/** Default slider ~82% → warm ambient ~50% effective with MASTER_SCALE */
+const STORAGE_KEY = 'cookie-birthday-audio-v5';
+/** Default slider ~82% → calm ambient ~25% effective with MASTER_SCALE */
 const DEFAULT_VOLUME = 0.82;
-/** Maps user volume (0..1) → master gain; ~50% effective at default */
-const MASTER_SCALE = 0.62;
-/** Music bus level (starlight / procedural fallback) — ambient bed */
-const MUSIC_BUS = 0.95;
-/** SFX bus at/slightly above music so effects cut through clearly */
-const SFX_BUS = 1.08;
+/** Maps user volume (0..1) → master gain; ~25% effective at default */
+const MASTER_SCALE = 0.305;
+/** Music bus level (starlight / procedural fallback) — calm ambient bed */
+const MUSIC_BUS = 0.85;
+/** SFX bus at/slightly above quieter music so effects stay clearly audible */
+const SFX_BUS = 1.05;
 /** Brief music duck depth under key SFX (1 = full, 0.72 ≈ −28%) */
 const SFX_MUSIC_DUCK = 0.72;
 
@@ -48,6 +48,7 @@ function loadPersisted(): PersistedAudio {
       };
     }
     for (const legacy of [
+      'cookie-birthday-audio-v4',
       'cookie-birthday-audio-v3',
       'cookie-birthday-audio-v2',
       'cookie-birthday-audio-v1',
