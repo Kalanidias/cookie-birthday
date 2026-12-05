@@ -38,6 +38,15 @@ export function LettersCouponsScene({
 
   const claimedCount = PIT_STOP_COUPONS.filter((c) => redeemedCoupons[c.id]).length;
 
+  // Coupons modal uses Championship Joy; letters hub / letter reader stay on Cozy Lo-Fi
+  useEffect(() => {
+    if (sheet.kind === 'coupons') {
+      audioEngine.setSceneTheme('championship');
+    } else {
+      audioEngine.setSceneTheme('letters');
+    }
+  }, [sheet.kind]);
+
   useEffect(() => {
     if (sheet.kind === 'none') return;
     const onKeyDown = (e: KeyboardEvent) => {

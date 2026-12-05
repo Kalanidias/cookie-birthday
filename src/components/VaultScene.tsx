@@ -46,7 +46,8 @@ export function VaultScene({ onUnlock }: VaultSceneProps) {
   }, []);
 
   const unlockAudio = useCallback(() => {
-    void audioEngine.unlockFromGesture();
+    audioEngine.unlockFromGesture();
+    audioEngine.setSceneTheme('vault');
   }, []);
 
   const handleDigit = useCallback(

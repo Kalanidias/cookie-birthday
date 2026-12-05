@@ -754,8 +754,9 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
 
   const startFlight = () => {
     if (phase !== 'idle') return;
-    void audioEngine.unlockFromGesture();
+    audioEngine.unlockFromGesture();
     audioEngine.playTravelChime();
+    audioEngine.playTakeoffWhoosh();
     smoothAnimateViewTo(DEFAULT_VIEW, 480);
     setPhase('flying');
 

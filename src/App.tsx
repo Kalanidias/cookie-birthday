@@ -1,6 +1,7 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { DEFERRED_ASSET_URLS, PRIORITY_ASSET_URLS } from './assets';
+import { audioEngine } from './audio';
 import { usePreloadAssets } from './hooks/usePreloadAssets';
 import type { SceneId } from './types/scenes';
 import { AudioControls } from './components/AudioControls';
@@ -11,16 +12,14 @@ import { CelebrationScene } from './components/CelebrationScene';
 import { LettersCouponsScene } from './components/LettersCouponsScene';
 
 const sceneVariants = {
-  initial: { opacity: 0, y: 8 },
+  initial: { opacity: 0 },
   animate: {
     opacity: 1,
-    y: 0,
-    transition: { duration: 0.5, ease: [0.22, 1, 0.36, 1] as const },
+    transition: { duration: 0.55, ease: [0.22, 1, 0.36, 1] as const },
   },
   exit: {
     opacity: 0,
-    y: -6,
-    transition: { duration: 0.32, ease: [0.4, 0, 1, 1] as const },
+    transition: { duration: 0.4, ease: [0.4, 0, 1, 1] as const },
   },
 };
 
@@ -31,6 +30,25 @@ export default function App() {
 
   // Prioritize Scene 1 artwork immediately; preload Scenes 2–4 smoothly in background
   usePreloadAssets(PRIORITY_ASSET_URLS, DEFERRED_ASSET_URLS);
+
+  // Automatic scene-based music themes with smooth crossfades
+  useEffect(() => {
+    switch (scene) {
+      case 'vault':
+        audioEngine.setSceneTheme('vault');
+        break;
+      case 'map':
+        audioEngine.setSceneTheme('globe');
+        break;
+      case 'cake':
+      case 'celebration':
+        audioEngine.setSceneTheme('championship');
+        break;
+      case 'letters':
+        audioEngine.setSceneTheme('letters');
+        break;
+    }
+  }, [scene]);
 
   const handleToggleCoupon = useCallback((couponId: string) => {
     setRedeemedCoupons((prev) => ({

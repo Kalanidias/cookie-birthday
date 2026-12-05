@@ -11,7 +11,10 @@ interface CakeWalkSceneProps {
 
 export function CakeWalkScene({ onCandlesBlown }: CakeWalkSceneProps) {
   const [walkComplete, setWalkComplete] = useState(false);
+  const [tapBlowProgress, setTapBlowProgress] = useState(0);
+  const [tapBlowing, setTapBlowing] = useState(false);
   const completedRef = useRef(false);
+  const tapRafRef = useRef<number | null>(null);
 
   const handleWalkArrive = useCallback(() => {
     setWalkComplete(true);
@@ -34,7 +37,6 @@ export function CakeWalkScene({ onCandlesBlown }: CakeWalkSceneProps) {
     stopListening,
   } = useBlowDetector(triggerBlown);
 
-  // Duck procedural music while mic is listening to avoid feedback / false blow triggers
   useEffect(() => {
     audioEngine.setMicDuck(micStatus === 'listening');
     return () => audioEngine.setMicDuck(false);
@@ -43,6 +45,7 @@ export function CakeWalkScene({ onCandlesBlown }: CakeWalkSceneProps) {
   useEffect(() => {
     return () => {
       stopListening();
+      if (tapRafRef.current !== null) cancelAnimationFrame(tapRafRef.current);
       audioEngine.setMicDuck(false);
     };
   }, [stopListening]);
@@ -50,15 +53,42 @@ export function CakeWalkScene({ onCandlesBlown }: CakeWalkSceneProps) {
   const isMicError =
     micStatus === 'denied' || micStatus === 'unsupported' || micStatus === 'insecure';
 
+  /** Only when mic is unavailable — small fallback in place of retry-only path */
+  const startTapBlow = useCallback(() => {
+    if (completedRef.current || tapBlowing || !isMicError) return;
+    setTapBlowing(true);
+    setTapBlowProgress(0);
+    const start = performance.now();
+    const duration = 900;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = t * t * (3 - 2 * t);
+      setTapBlowProgress(eased);
+      if (t < 1) {
+        tapRafRef.current = requestAnimationFrame(tick);
+      } else {
+        setTapBlowing(false);
+        setTapBlowProgress(1);
+        triggerBlown();
+      }
+    };
+    tapRafRef.current = requestAnimationFrame(tick);
+  }, [isMicError, tapBlowing, triggerBlown]);
+
+  const displayProgress = Math.max(progress, tapBlowProgress);
+  const displayIntensity = Math.max(
+    intensity,
+    tapBlowing ? 0.55 + tapBlowProgress * 0.45 : 0,
+  );
   const showBlowMeter =
-    walkComplete && (micStatus === 'listening' || progress > 0.02);
+    walkComplete && (micStatus === 'listening' || tapBlowing || displayProgress > 0.02);
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#090D1A]">
       <CakeStage
         flamesLit={true}
-        blowIntensity={intensity}
-        blowProgress={progress}
+        blowIntensity={displayIntensity}
+        blowProgress={displayProgress}
         motionMode="walk"
         onWalkArrive={handleWalkArrive}
       />
@@ -118,19 +148,19 @@ export function CakeWalkScene({ onCandlesBlown }: CakeWalkSceneProps) {
                     <div className="mb-1 flex items-center justify-between font-telemetry text-[10px] tracking-wider text-[#E7D4A3]/90 uppercase">
                       <span className="flex items-center gap-1.5">
                         <Wind className="h-3 w-3 text-[#FACC15]" />
-                        {progress > 0.08 ? 'Keep blowing!' : 'Airflow Sensor'}
+                        {displayProgress > 0.08 ? 'Keep blowing!' : 'Airflow Sensor'}
                       </span>
-                      <span className="tabular-nums">{Math.round(progress * 100)}%</span>
+                      <span className="tabular-nums">{Math.round(displayProgress * 100)}%</span>
                     </div>
                     <div className="h-2 w-full overflow-hidden rounded-full bg-white/12">
                       <motion.div
                         className="h-full rounded-full bg-gradient-to-r from-[#E7D4A3] via-[#FACC15] to-[#E10600]"
                         style={{
-                          width: `${Math.max(6, Math.round(Math.max(progress, intensity * 0.35) * 100))}%`,
+                          width: `${Math.max(6, Math.round(Math.max(displayProgress, displayIntensity * 0.35) * 100))}%`,
                         }}
                       />
                     </div>
-                    {progress > 0.12 && progress < 0.98 && (
+                    {displayProgress > 0.12 && displayProgress < 0.98 && (
                       <p className="mt-1.5 text-center text-[11px] text-[#FEF08A]/90">
                         <Sparkles className="mr-1 inline h-3 w-3" />
                         Almost there — keep going!
@@ -150,14 +180,14 @@ export function CakeWalkScene({ onCandlesBlown }: CakeWalkSceneProps) {
                   type="button"
                   whileTap={{ scale: 0.97 }}
                   onClick={() => {
-                    void audioEngine.unlockFromGesture();
+                    audioEngine.unlockFromGesture();
                     if (micStatus === 'listening') {
                       stopListening();
                     } else {
                       void startListening();
                     }
                   }}
-                  disabled={micStatus === 'requesting'}
+                  disabled={micStatus === 'requesting' || tapBlowing}
                   className={`mt-3 flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2.5 rounded-2xl border px-4 text-sm font-semibold tracking-wide transition-colors sm:min-h-[52px] ${
                     micStatus === 'listening'
                       ? 'border-[#E10600]/80 bg-gradient-to-r from-[#E10600]/85 to-[#B91C1C]/85 text-white shadow-[0_0_24px_rgba(225,6,0,0.42)]'
@@ -181,6 +211,23 @@ export function CakeWalkScene({ onCandlesBlown }: CakeWalkSceneProps) {
                           : 'Blow into Mic'}
                   </span>
                 </motion.button>
+
+                {/* Small tap fallback ONLY when mic is denied / unavailable / insecure */}
+                {isMicError && (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.97 }}
+                    onClick={() => {
+                      audioEngine.unlockFromGesture();
+                      startTapBlow();
+                    }}
+                    disabled={tapBlowing}
+                    className="mt-2 flex min-h-[40px] w-full touch-manipulation items-center justify-center gap-2 rounded-xl border border-white/12 bg-white/5 px-3 text-xs font-medium text-slate-200 transition-colors hover:border-[#E7D4A3]/35 hover:bg-white/10 disabled:opacity-50"
+                  >
+                    <Wind className="h-3.5 w-3.5 text-[#E7D4A3]" />
+                    <span>{tapBlowing ? 'Blowing...' : 'Tap to Blow Out'}</span>
+                  </motion.button>
+                )}
               </motion.div>
             )}
           </AnimatePresence>
