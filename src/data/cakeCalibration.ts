@@ -4,9 +4,10 @@ import type { CandleAnchor } from '../types/scenes';
  * Exact natural dimensions of cake-walk1.jpeg .. cake-walk4.jpeg: 1254 x 1254 (1:1).
  * cake-blown-out.jpeg: 1024 x 1024 (1:1) — same aspect, same object-cover box.
  *
- * Wick tips of the "2" and "4" number candles verified on zoomed crops
- * (green/cyan marks on wick tips). Frames are translate-registered so mid-wick
- * lands on frame-4 mid-wick; no non-uniform scale/crop/distort.
+ * Wick tips of the "2" and "4" number candles verified on zoomed source crops
+ * (cyan/green marks on the black wick tip under the painted flame).
+ * Frames are translate-registered so mid-wick lands on frame-4 mid-wick;
+ * no non-uniform scale/crop/distort.
  */
 export const CAKE_IMAGE_ASPECT_RATIO = 1;
 
@@ -28,51 +29,71 @@ export interface FrameRegistration {
 
 /**
  * Per-frame translate so each frame's mid-wick maps to frame-4 mid-wick.
- * Raw wick tips (image % of 1254²):
- *   walk1: (48.85,43.90)/(52.20,43.85)
- *   walk2: (47.40,46.15)/(52.90,46.10)  (Y nudged onto wick tips)
- *   walk3: (47.55,40.95)/(54.60,40.85)
+ * Raw wick tips (image % of 1254²) — tip of black wick under painted flame:
+ *   walk1: (48.85,44.80)/(52.20,44.75)
+ *   walk2: (47.40,46.50)/(52.90,46.45)
+ *   walk3: (47.55,40.30)/(54.60,40.25)
  *   walk4: (45.95,53.15)/(56.05,53.25)
  */
 export const CAKE_FRAME_REGISTRATION: readonly FrameRegistration[] = [
-  { translatePct: { x: 0.475, y: 9.325 }, scale: 1 }, // walk1
-  { translatePct: { x: 0.85, y: 7.075 }, scale: 1 }, // walk2
-  { translatePct: { x: -0.075, y: 12.3 }, scale: 1 }, // walk3
+  { translatePct: { x: 0.475, y: 8.425 }, scale: 1 }, // walk1
+  { translatePct: { x: 0.85, y: 6.725 }, scale: 1 }, // walk2
+  { translatePct: { x: -0.075, y: 12.925 }, scale: 1 }, // walk3
   { translatePct: { x: 0, y: 0 }, scale: 1 }, // walk4 (reference)
 ];
 
 /**
- * Wick-tip anchors in SCREEN/box % AFTER per-frame registration translate.
- * Overlay flames use translate(-50%, -100%) so these mark the wick tip / flame base.
- * Y is near-constant (~53.2%); X eases with cake depth (candle span).
+ * Overlay mount uses -translate-y-full so these mark the wick tip / flame base.
+ * Distant frames use a slightly larger Y nudge: same flame graphic looks more
+ * detached on tiny far candles unless the base sits a touch lower into the wick.
  */
-/**
- * Overlay mount uses -translate-y-full with a small wick stub below the flame,
- * so anchors sit a touch below the visual wick tip (~0.45%) for a flush sit.
- */
-const OVERLAY_NUDGE_Y = 1.0;
+const OVERLAY_NUDGE_Y: readonly number[] = [4.0, 3.0, 2.0, 1.2];
+
+function registeredAnchors(
+  left: { x: number; y: number },
+  right: { x: number; y: number },
+  reg: FrameRegistration,
+  nudgeY: number,
+): readonly CandleAnchor[] {
+  return [
+    {
+      id: '2',
+      xPercent: left.x + reg.translatePct.x,
+      yPercent: left.y + reg.translatePct.y + nudgeY,
+    },
+    {
+      id: '4',
+      xPercent: right.x + reg.translatePct.x,
+      yPercent: right.y + reg.translatePct.y + nudgeY,
+    },
+  ];
+}
 
 export const CAKE_FRAME_CANDLE_ANCHORS: readonly (readonly CandleAnchor[])[] = [
-  // Frame 0: cake-walk1.jpeg (registered)
-  [
-    { id: '2', xPercent: 49.325, yPercent: 53.225 + OVERLAY_NUDGE_Y },
-    { id: '4', xPercent: 52.675, yPercent: 53.175 + OVERLAY_NUDGE_Y },
-  ],
-  // Frame 1: cake-walk2.jpeg (registered)
-  [
-    { id: '2', xPercent: 48.25, yPercent: 53.225 + OVERLAY_NUDGE_Y },
-    { id: '4', xPercent: 53.75, yPercent: 53.175 + OVERLAY_NUDGE_Y },
-  ],
-  // Frame 2: cake-walk3.jpeg (registered)
-  [
-    { id: '2', xPercent: 47.475, yPercent: 53.25 + OVERLAY_NUDGE_Y },
-    { id: '4', xPercent: 54.525, yPercent: 53.15 + OVERLAY_NUDGE_Y },
-  ],
-  // Frame 3: cake-walk4.jpeg (reference)
-  [
-    { id: '2', xPercent: 45.95, yPercent: 53.15 + OVERLAY_NUDGE_Y },
-    { id: '4', xPercent: 56.05, yPercent: 53.25 + OVERLAY_NUDGE_Y },
-  ],
+  registeredAnchors(
+    { x: 48.85, y: 44.8 },
+    { x: 52.2, y: 44.75 },
+    CAKE_FRAME_REGISTRATION[0],
+    OVERLAY_NUDGE_Y[0],
+  ),
+  registeredAnchors(
+    { x: 47.4, y: 46.5 },
+    { x: 52.9, y: 46.45 },
+    CAKE_FRAME_REGISTRATION[1],
+    OVERLAY_NUDGE_Y[1],
+  ),
+  registeredAnchors(
+    { x: 47.55, y: 40.3 },
+    { x: 54.6, y: 40.25 },
+    CAKE_FRAME_REGISTRATION[2],
+    OVERLAY_NUDGE_Y[2],
+  ),
+  registeredAnchors(
+    { x: 45.95, y: 53.15 },
+    { x: 56.05, y: 53.25 },
+    CAKE_FRAME_REGISTRATION[3],
+    OVERLAY_NUDGE_Y[3],
+  ),
 ];
 
 /**

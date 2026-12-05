@@ -635,7 +635,7 @@ export function CakeStage({
                     }}
                   >
                     <motion.div
-                      className="relative h-8 w-[18px] origin-bottom rounded-t-full rounded-b-[55%]"
+                      className="relative h-8 w-[18px] origin-bottom rounded-t-full rounded-b-[28%]"
                       style={{
                         background:
                           'radial-gradient(ellipse at 50% 78%, rgba(255,180,60,0.95) 0%, #F97316 55%, rgba(225,6,0,0.75) 100%)',
