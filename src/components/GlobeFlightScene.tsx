@@ -64,7 +64,7 @@ const SUN_DIR = (() => {
 })();
 
 const MIN_ZOOM = 0.88;
-const MAX_ZOOM = 2.35;
+const MAX_ZOOM = 2.4;
 const FLIGHT_DURATION_MS = 2700;
 const AUTO_ADVANCE_DELAY_MS = 3800;
 
@@ -167,8 +167,8 @@ function getCharacterLighting(p: ProjectedPoint, zoom: number) {
   const saturate = 0.8 + 0.22 * lit;
   const rimAlpha = 0.18 + 0.28 * lit;
   // Shadow offset subtly shifts away from the upper-left sun
-  const shadowOffsetX = 3.5 + (1 - lit) * 2.5;
-  const shadowOpacity = (0.58 + 0.16 * lit) * horizonOpacity;
+  const shadowOffsetX = 2.5 + (1 - lit) * 1.5;
+  const shadowOpacity = (0.28 + 0.1 * lit) * horizonOpacity;
 
   return {
     horizonOpacity,
@@ -208,29 +208,23 @@ function EarthGlobeCanvas({
 
     ctx.save();
     ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, size, size);
+    // Soft light atmosphere fill (never leave transparent dark corners that read as a halo)
+    ctx.fillStyle = 'rgba(28, 72, 120, 0.18)';
+    ctx.fillRect(0, 0, size, size);
 
     const cx = size / 2;
     const cy = size / 2;
     const baseR = size * 0.43;
     const R = baseR * view.zoom;
 
-    // 1. Clean atmospheric glow (no dirty under-globe shadow halo)
-    const outerAtmo = ctx.createRadialGradient(
-      cx - R * 0.12,
-      cy - R * 0.12,
-      R * 0.9,
-      cx,
-      cy,
-      R * 1.18,
-    );
-    outerAtmo.addColorStop(0, 'rgba(120, 210, 255, 0.32)');
-    outerAtmo.addColorStop(0.4, 'rgba(70, 168, 240, 0.14)');
-    outerAtmo.addColorStop(0.75, 'rgba(231, 212, 163, 0.06)');
-    outerAtmo.addColorStop(1, 'rgba(6, 14, 34, 0)');
+    // 1. Soft light atmospheric glow only (no dark ring / under-globe shadow)
+    const outerAtmo = ctx.createRadialGradient(cx, cy, R * 0.92, cx, cy, R * 1.2);
+    outerAtmo.addColorStop(0, 'rgba(140, 220, 255, 0.28)');
+    outerAtmo.addColorStop(0.55, 'rgba(100, 190, 245, 0.12)');
+    outerAtmo.addColorStop(1, 'rgba(100, 190, 245, 0)');
     ctx.fillStyle = outerAtmo;
     ctx.beginPath();
-    ctx.arc(cx, cy, R * 1.18, 0, Math.PI * 2);
+    ctx.arc(cx, cy, R * 1.2, 0, Math.PI * 2);
     ctx.fill();
 
     // Clip to planet disc
@@ -239,22 +233,16 @@ function EarthGlobeCanvas({
     ctx.arc(cx, cy, R, 0, Math.PI * 2);
     ctx.clip();
 
-    // 2. Lit ocean sphere base (matched to upper-left key sun direction)
-    const sunX = cx - R * 0.36;
-    const sunY = cy - R * 0.34;
-    const oceanGrad = ctx.createRadialGradient(
-      sunX,
-      sunY,
-      R * 0.05,
-      cx + R * 0.14,
-      cy + R * 0.18,
-      R * 1.28,
-    );
-    oceanGrad.addColorStop(0, '#44A8E0');
-    oceanGrad.addColorStop(0.24, '#247AB8');
-    oceanGrad.addColorStop(0.54, '#13497F');
-    oceanGrad.addColorStop(0.8, '#0A254B');
-    oceanGrad.addColorStop(1, '#051126');
+    // 2. Flat bright ocean (even lighting — no terminator / night-side)
+    const sunX = cx - R * 0.2;
+    const sunY = cy - R * 0.18;
+    ctx.fillStyle = '#4DB8E8';
+    ctx.fillRect(0, 0, size, size);
+    // Tiny soft highlight only (still light blues — never darkens the limb)
+    const oceanGrad = ctx.createRadialGradient(sunX, sunY, R * 0.05, sunX, sunY, R * 0.85);
+    oceanGrad.addColorStop(0, 'rgba(180, 236, 255, 0.35)');
+    oceanGrad.addColorStop(0.55, 'rgba(120, 210, 245, 0.12)');
+    oceanGrad.addColorStop(1, 'rgba(120, 210, 245, 0)');
     ctx.fillStyle = oceanGrad;
     ctx.fillRect(0, 0, size, size);
 
@@ -419,32 +407,15 @@ function EarthGlobeCanvas({
     ctx.fillStyle = specGrad;
     ctx.fillRect(0, 0, size, size);
 
-    // 7. Curved dusk / night terminator shading on the lower-right hemisphere
-    const terminatorGrad = ctx.createRadialGradient(
-      cx - R * 0.34,
-      cy - R * 0.34,
-      R * 0.52,
-      cx + R * 0.14,
-      cy + R * 0.16,
-      R * 1.12,
-    );
-    terminatorGrad.addColorStop(0, 'rgba(4, 10, 26, 0)');
-    terminatorGrad.addColorStop(0.56, 'rgba(6, 14, 36, 0.12)');
-    terminatorGrad.addColorStop(0.8, 'rgba(5, 11, 30, 0.52)');
-    terminatorGrad.addColorStop(1, 'rgba(3, 7, 20, 0.84)');
-    ctx.fillStyle = terminatorGrad;
-    ctx.fillRect(0, 0, size, size);
-
-    // 8. Fresnel inner atmospheric haze along the planet's curved limb
-    const rimGrad = ctx.createRadialGradient(cx, cy, R * 0.72, cx, cy, R);
-    rimGrad.addColorStop(0, 'rgba(125, 211, 252, 0)');
-    rimGrad.addColorStop(0.68, 'rgba(104, 198, 255, 0.12)');
-    rimGrad.addColorStop(0.9, 'rgba(155, 224, 255, 0.38)');
-    rimGrad.addColorStop(1, 'rgba(220, 244, 255, 0.62)');
+    // 7. Soft light Fresnel atmosphere only (bright edge, never dark)
+    const rimGrad = ctx.createRadialGradient(cx, cy, R * 0.82, cx, cy, R);
+    rimGrad.addColorStop(0, 'rgba(180, 236, 255, 0)');
+    rimGrad.addColorStop(0.75, 'rgba(190, 240, 255, 0.08)');
+    rimGrad.addColorStop(1, 'rgba(235, 250, 255, 0.36)');
     ctx.fillStyle = rimGrad;
     ctx.fillRect(0, 0, size, size);
 
-    // 9. Warm golden sunlight rim kiss along upper-left edge matching the F1 palette
+    // 8. Warm golden sunlight kiss (light only)
     const warmRimGrad = ctx.createRadialGradient(
       cx - R * 0.72,
       cy - R * 0.72,
@@ -453,17 +424,17 @@ function EarthGlobeCanvas({
       cy - R * 0.58,
       R * 0.85,
     );
-    warmRimGrad.addColorStop(0, 'rgba(254, 240, 188, 0.24)');
-    warmRimGrad.addColorStop(0.45, 'rgba(231, 212, 163, 0.08)');
+    warmRimGrad.addColorStop(0, 'rgba(254, 240, 188, 0.2)');
+    warmRimGrad.addColorStop(0.45, 'rgba(231, 212, 163, 0.07)');
     warmRimGrad.addColorStop(1, 'rgba(231, 212, 163, 0)');
     ctx.fillStyle = warmRimGrad;
     ctx.fillRect(0, 0, size, size);
 
     ctx.restore();
 
-    // 10. Crisp atmospheric limb ring
-    ctx.strokeStyle = 'rgba(165, 226, 255, 0.36)';
-    ctx.lineWidth = 1.1;
+    // 9. Soft light atmospheric limb ring (no dark halo)
+    ctx.strokeStyle = 'rgba(180, 234, 255, 0.42)';
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.arc(cx, cy, R, 0, Math.PI * 2);
     ctx.stroke();
@@ -883,12 +854,15 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
               onPointerCancel={handlePointerUpOrCancel}
               onWheel={handleWheel}
               style={{ width: stageSize, height: stageSize, touchAction: 'none' }}
-              className="relative cursor-grab select-none active:cursor-grabbing"
+              className="relative cursor-grab select-none overflow-hidden rounded-full active:cursor-grabbing"
             >
-              {/* Soft diffuse orbital mist tying the globe into the midnight-navy & gold F1 theme */}
+              {/* Soft light atmospheric glow only — no dark box-shadow / vignette */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-[6%] rounded-full shadow-[0_0_64px_rgba(62,162,240,0.18)]"
+                className="pointer-events-none absolute inset-[4%] rounded-full"
+                style={{
+                  boxShadow: '0 0 48px 8px rgba(110, 200, 255, 0.22)',
+                }}
               />
 
               {/* Interactive 3D Orthographic Earth Canvas */}

@@ -6,10 +6,10 @@
 
 export type SceneMusicTheme = 'vault' | 'globe' | 'championship' | 'letters';
 
-const STORAGE_KEY = 'cookie-birthday-audio-v2';
-const DEFAULT_VOLUME = 0.78;
-/** Maps user volume (0..1) → master gain target in the audible phone-speaker range */
-const MASTER_SCALE = 0.32;
+const STORAGE_KEY = 'cookie-birthday-audio-v3';
+const DEFAULT_VOLUME = 0.82;
+/** Maps user volume (0..1) → master gain; compressor keeps peaks clean */
+const MASTER_SCALE = 0.4;
 
 interface PersistedAudio {
   muted: boolean;
@@ -28,25 +28,27 @@ function clamp(n: number, min: number, max: number): number {
 
 function loadPersisted(): PersistedAudio {
   try {
-    // Prefer v2; migrate v1 if present but bump low volumes to the new default
-    const rawV2 = localStorage.getItem(STORAGE_KEY);
-    if (rawV2) {
-      const parsed = JSON.parse(rawV2) as Partial<PersistedAudio>;
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PersistedAudio>;
       let volume = typeof parsed.volume === 'number' ? parsed.volume : DEFAULT_VOLUME;
       // Reset stale quiet volumes from older sessions
-      if (volume > 0 && volume < 0.55) volume = DEFAULT_VOLUME;
+      if (volume > 0 && volume < 0.65) volume = DEFAULT_VOLUME;
       return {
         muted: Boolean(parsed.muted),
         volume: clamp(volume, 0, 1),
       };
     }
-    const rawV1 = localStorage.getItem('cookie-birthday-audio-v1');
-    if (rawV1) {
-      const parsed = JSON.parse(rawV1) as Partial<PersistedAudio & { mood?: string }>;
-      return {
-        muted: Boolean(parsed.muted),
-        volume: DEFAULT_VOLUME,
-      };
+    // Migrate older keys → louder default
+    for (const legacy of ['cookie-birthday-audio-v2', 'cookie-birthday-audio-v1']) {
+      const legacyRaw = localStorage.getItem(legacy);
+      if (legacyRaw) {
+        const parsed = JSON.parse(legacyRaw) as Partial<PersistedAudio>;
+        return {
+          muted: Boolean(parsed.muted),
+          volume: DEFAULT_VOLUME,
+        };
+      }
     }
   } catch {
     // ignore
@@ -146,14 +148,14 @@ class AudioEngine {
 
     master.gain.value = 0;
     duck.gain.value = 1;
-    music.gain.value = 0.95;
-    sfx.gain.value = 1.0;
+    music.gain.value = 1.0;
+    sfx.gain.value = 1.05;
 
-    compressor.threshold.value = -18;
-    compressor.knee.value = 12;
-    compressor.ratio.value = 3.2;
-    compressor.attack.value = 0.005;
-    compressor.release.value = 0.18;
+    compressor.threshold.value = -16;
+    compressor.knee.value = 10;
+    compressor.ratio.value = 3.6;
+    compressor.attack.value = 0.004;
+    compressor.release.value = 0.16;
 
     analyser.fftSize = 2048;
     analyser.smoothingTimeConstant = 0.65;
@@ -330,8 +332,15 @@ class AudioEngine {
     const ctx = this.ctx;
     const lookAhead = 0.2;
     const scheduleAhead = 0.9;
+    // ~118 BPM championship / globe pulse; letters & vault slightly slower
     const beatSec =
-      this.theme === 'championship' ? 0.42 : this.theme === 'globe' ? 0.52 : 0.48;
+      this.theme === 'championship'
+        ? 0.254 // eighths @ ~118 BPM
+        : this.theme === 'globe'
+          ? 0.28
+          : this.theme === 'vault'
+            ? 0.32
+            : 0.36;
 
     while (this.nextNoteTime < ctx.currentTime + scheduleAhead) {
       this.scheduleStep(this.nextNoteTime, this.step);
@@ -422,7 +431,26 @@ class AudioEngine {
     src.stop(time + dur + 0.01);
   }
 
-  /** Vault: gentle intro pad */
+  /** Soft synth kick / hat / snare-style percussion (phone-friendly mids) */
+  private playSoftKick(time: number, peak = 0.22): void {
+    if (!this.musicGain) return;
+    this.playTone(this.musicGain, 180, time, 0.14, 'sine', peak, 500);
+    this.playTone(this.musicGain, 260, time, 0.08, 'triangle', peak * 0.55, 700);
+  }
+
+  private playSoftHat(time: number, peak = 0.08): void {
+    if (!this.musicGain) return;
+    this.playNoiseBurst(this.musicGain, time, 0.035, peak);
+    this.playTone(this.musicGain, 880, time, 0.04, 'triangle', peak * 0.7, 4200);
+  }
+
+  private playSoftSnare(time: number, peak = 0.14): void {
+    if (!this.musicGain) return;
+    this.playNoiseBurst(this.musicGain, time, 0.07, peak);
+    this.playTone(this.musicGain, 320, time, 0.08, 'triangle', peak * 0.6, 1600);
+  }
+
+  /** Vault: gentle intro pad + light F1 pulse */
   private playVaultPad(time: number, step: number): void {
     if (!this.musicGain) return;
     const chords = [
@@ -435,15 +463,20 @@ class AudioEngine {
     const beat = step % 8;
     if (beat === 0) {
       for (const f of chord) {
-        this.playTone(this.musicGain, f, time, 2.1, 'sine', 0.2, 1400);
+        this.playTone(this.musicGain, f, time, 2.0, 'sine', 0.26, 1400);
       }
+      this.playSoftKick(time, 0.16);
     }
     if (beat === 4) {
-      this.playTone(this.musicGain, chord[1] * 2, time, 0.9, 'triangle', 0.14, 2200);
+      this.playTone(this.musicGain, chord[1] * 2, time, 0.85, 'triangle', 0.2, 2200);
+      this.playSoftHat(time, 0.07);
+    }
+    if (beat === 2 || beat === 6) {
+      this.playTone(this.musicGain, 220, time, 0.18, 'triangle', 0.14, 900);
     }
   }
 
-  /** Globe: dreamy warm acoustic arpeggios + soft pads */
+  /** Globe: dreamy arpeggios + soft pads + light race-day pulse */
   private playGlobeDream(time: number, step: number): void {
     if (!this.musicGain) return;
     const arps = [
@@ -452,46 +485,84 @@ class AudioEngine {
       [174.61, 220, 261.63, 349.23, 440],
       [233.08, 293.66, 349.23, 466.16, 587.33],
     ];
-    const arp = arps[Math.floor(step / 10) % arps.length];
-    const beat = step % 10;
-    this.playTone(this.musicGain, arp[beat % arp.length], time, 0.75, 'triangle', 0.2, 2600);
+    const arp = arps[Math.floor(step / 8) % arps.length];
+    const beat = step % 8;
+    this.playTone(this.musicGain, arp[beat % arp.length], time, 0.7, 'triangle', 0.26, 2600);
     if (beat === 0) {
-      this.playTone(this.musicGain, arp[0], time, 2.0, 'sine', 0.16, 1100);
-      this.playTone(this.musicGain, arp[2], time, 2.0, 'sine', 0.12, 1300);
+      this.playTone(this.musicGain, arp[0], time, 1.8, 'sine', 0.22, 1100);
+      this.playTone(this.musicGain, arp[2], time, 1.8, 'sine', 0.16, 1300);
+      this.playSoftKick(time, 0.14);
+    }
+    if (beat === 4) this.playSoftHat(time, 0.07);
+    if (beat === 2 || beat === 6) {
+      this.playTone(this.musicGain, 280, time, 0.16, 'triangle', 0.14, 1000);
     }
   }
 
-  /** Championship Joy: cake / celebration / coupons — upbeat major, bells, victory pulse */
+  /**
+   * Championship Joy — lively F1 victory-lap groove (~118 BPM):
+   * soft kick/hat/snare, mid bass-pluck, bright chime melody, rising fills.
+   */
   private playChampionshipJoy(time: number, step: number): void {
     if (!this.musicGain) return;
     const chords = [
-      [261.63, 329.63, 392.0], // C
-      [293.66, 369.99, 440.0], // D
-      [329.63, 415.3, 493.88], // E
-      [261.63, 329.63, 392.0], // C
-      [349.23, 440.0, 523.25], // F
-      [392.0, 493.88, 587.33], // G
-      [329.63, 415.3, 493.88], // E
-      [261.63, 329.63, 392.0], // C
+      [261.63, 329.63, 392.0],
+      [293.66, 369.99, 440.0],
+      [329.63, 415.3, 493.88],
+      [349.23, 440.0, 523.25],
+      [392.0, 493.88, 587.33],
+      [329.63, 415.3, 493.88],
+      [261.63, 329.63, 392.0],
+      [293.66, 369.99, 440.0],
     ];
+    const bassLine = [196, 220, 246.94, 261.63, 220, 196, 174.61, 196];
+    const melody = [523.25, 587.33, 659.25, 784, 659.25, 587.33, 698.46, 784];
     const chord = chords[Math.floor(step / 2) % chords.length];
     const beat = step % 8;
+
+    // Kick on 1 & 5, snare on 3 & 7, hats on offbeats
+    if (beat === 0 || beat === 4) this.playSoftKick(time, 0.24);
+    if (beat === 2 || beat === 6) this.playSoftSnare(time, 0.15);
+    if (beat % 2 === 1) this.playSoftHat(time, 0.09);
+
+    // Driving mid-range bass pluck (~150–400Hz)
+    this.playTone(
+      this.musicGain,
+      bassLine[beat],
+      time,
+      0.22,
+      'triangle',
+      0.24,
+      900,
+    );
+
+    // Warm major chords on downbeats
     if (beat % 2 === 0) {
       for (const f of chord) {
-        this.playTone(this.musicGain, f, time, 0.7, 'triangle', 0.18, 2400);
+        this.playTone(this.musicGain, f, time, 0.55, 'triangle', 0.2, 2400);
       }
     }
-    // Soft bell accent
-    if (beat === 0 || beat === 4) {
-      this.playTone(this.musicGain, chord[2] * 2, time, 0.35, 'sine', 0.16, 4000);
-    }
-    // Victory pulse (mid, not sub-bass)
-    if (beat === 0 || beat === 4) {
-      this.playTone(this.musicGain, 220, time, 0.16, 'sine', 0.18, 600);
+
+    // Bright synth/chime melody
+    this.playTone(
+      this.musicGain,
+      melody[beat],
+      time,
+      0.28,
+      'sine',
+      0.2,
+      4200,
+    );
+
+    // Occasional rising fill / riser every 2 bars
+    if (step % 16 === 14) {
+      this.playTone(this.musicGain, 392, time, 0.45, 'sawtooth', 0.12, 1800);
+      this.playTone(this.musicGain, 523.25, time + 0.12, 0.4, 'triangle', 0.14, 2600);
+      this.playTone(this.musicGain, 659.25, time + 0.24, 0.35, 'sine', 0.16, 3600);
     }
   }
 
-  /** Letters: Cozy Lo-Fi Rhodes-style soft unhurried chords */
+  /** Letters: Cozy Lo-Fi Rhodes-style (louder, still calm) */
   private playLettersLofi(time: number, step: number): void {
     if (!this.musicGain) return;
     const chords = [
@@ -504,13 +575,12 @@ class AudioEngine {
     const beat = step % 8;
     if (beat === 0) {
       for (const f of chord) {
-        // Soft electric-piano-ish: triangle + gentle filter
-        this.playTone(this.musicGain, f, time, 1.9, 'triangle', 0.18, 1600);
-        this.playTone(this.musicGain, f * 2, time + 0.01, 1.2, 'sine', 0.08, 2200);
+        this.playTone(this.musicGain, f, time, 1.9, 'triangle', 0.26, 1600);
+        this.playTone(this.musicGain, f * 2, time + 0.01, 1.2, 'sine', 0.12, 2200);
       }
     }
     if (beat === 3 || beat === 6) {
-      this.playTone(this.musicGain, chord[2], time, 0.55, 'triangle', 0.14, 2000);
+      this.playTone(this.musicGain, chord[2], time, 0.55, 'triangle', 0.2, 2000);
     }
   }
 
@@ -522,7 +592,7 @@ class AudioEngine {
     return this.sfxGain;
   }
 
-  playSoftClick(peak = 0.18): void {
+  playSoftClick(peak = 0.24): void {
     const dest = this.sfxDest();
     if (!dest || !this.ctx) return;
     const t = this.ctx.currentTime;
@@ -535,16 +605,16 @@ class AudioEngine {
     if (!dest || !this.ctx) return;
     const t = this.ctx.currentTime;
     const base = 440 + index * 80;
-    this.playTone(dest, base, t, 0.28, 'sine', 0.24, 2000);
+    this.playTone(dest, base, t, 0.28, 'sine', 0.3, 2000);
   }
 
   playLightsGo(): void {
     const dest = this.sfxDest();
     if (!dest || !this.ctx) return;
     const t = this.ctx.currentTime;
-    this.playTone(dest, 523.25, t, 0.4, 'triangle', 0.28, 2400);
-    this.playTone(dest, 659.25, t + 0.06, 0.45, 'sine', 0.24, 2600);
-    this.playTone(dest, 783.99, t + 0.12, 0.5, 'sine', 0.2, 2800);
+    this.playTone(dest, 523.25, t, 0.4, 'triangle', 0.34, 2400);
+    this.playTone(dest, 659.25, t + 0.06, 0.45, 'sine', 0.3, 2600);
+    this.playTone(dest, 783.99, t + 0.12, 0.5, 'sine', 0.26, 2800);
   }
 
   playUnlockLatch(): void {

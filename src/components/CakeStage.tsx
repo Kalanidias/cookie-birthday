@@ -56,6 +56,14 @@ export function CakeStage({
     readonly CandleAnchor[] | null
   >(null);
   const [calibNextIdx, setCalibNextIdx] = useState(0);
+  const initialAnchors =
+    CAKE_FRAME_CANDLE_ANCHORS[
+      motionMode === 'celebrate' ? CELEBRATION_FRAME_INDEX : 0
+    ];
+  const [displayAnchors, setDisplayAnchors] = useState<readonly CandleAnchor[]>(
+    () => initialAnchors.map((a) => ({ ...a })),
+  );
+  const displayAnchorsRef = useRef<readonly CandleAnchor[]>(displayAnchors);
   const arrivedRef = useRef(false);
   const birthdayPlayedRef = useRef(false);
   const onWalkArriveRef = useRef(onWalkArrive);
@@ -130,6 +138,43 @@ export function CakeStage({
     return () => window.clearInterval(timer);
   }, [motionMode, shouldReduceMotion]);
 
+  // Smoothly interpolate wick anchors across walk crossfades so flames stay mounted
+  useEffect(() => {
+    const target =
+      calibratedAnchors ??
+      CAKE_FRAME_CANDLE_ANCHORS[activeFrame] ??
+      CAKE_FRAME_CANDLE_ANCHORS[CELEBRATION_FRAME_INDEX];
+
+    if (shouldReduceMotion) {
+      const next = target.map((a) => ({ ...a }));
+      displayAnchorsRef.current = next;
+      setDisplayAnchors(next);
+      return;
+    }
+
+    const from = displayAnchorsRef.current;
+    const start = performance.now();
+    const dur = WALK_CROSSFADE_MS;
+    let raf = 0;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / dur);
+      const e = t * t * (3 - 2 * t);
+      const next = target.map((a, i) => {
+        const prev = from[i] ?? a;
+        return {
+          id: a.id,
+          xPercent: prev.xPercent + (a.xPercent - prev.xPercent) * e,
+          yPercent: prev.yPercent + (a.yPercent - prev.yPercent) * e,
+        };
+      });
+      displayAnchorsRef.current = next;
+      setDisplayAnchors(next);
+      if (t < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [activeFrame, calibratedAnchors, shouldReduceMotion]);
+
   const coverBox: CoverBox = useMemo(() => {
     const { width: vw, height: vh } = stageSize;
     const viewportRatio = vw / Math.max(1, vh);
@@ -150,16 +195,13 @@ export function CakeStage({
     return { width, height, left, top };
   }, [stageSize]);
 
-  const frameAnchors =
-    calibratedAnchors ??
-    CAKE_FRAME_CANDLE_ANCHORS[activeFrame] ??
-    CAKE_FRAME_CANDLE_ANCHORS[CELEBRATION_FRAME_INDEX];
+  const frameAnchors = displayAnchors;
 
   const candleCenter = useMemo(() => {
     const avgX =
-      frameAnchors.reduce((sum, a) => sum + a.xPercent, 0) / frameAnchors.length;
+      frameAnchors.reduce((sum, a) => sum + a.xPercent, 0) / Math.max(1, frameAnchors.length);
     const avgY =
-      frameAnchors.reduce((sum, a) => sum + a.yPercent, 0) / frameAnchors.length;
+      frameAnchors.reduce((sum, a) => sum + a.yPercent, 0) / Math.max(1, frameAnchors.length);
     return { xPercent: avgX, yPercent: avgY };
   }, [frameAnchors]);
 
@@ -261,7 +303,6 @@ export function CakeStage({
                 zIndex: 6,
                 background:
                   'radial-gradient(circle, rgba(255, 224, 128, 0.38) 0%, rgba(255, 168, 52, 0.18) 42%, transparent 72%)',
-                transition: 'left 200ms ease-out, top 200ms ease-out',
               }}
               animate={
                 shouldReduceMotion
@@ -279,15 +320,15 @@ export function CakeStage({
             />
           )}
 
+          {/* Persistent flame mounts (keyed by candle id) — positions lerp with walk frames */}
           {frameAnchors.map((candle, idx) => (
             <div
               key={candle.id}
-              className="pointer-events-none absolute -translate-x-1/2 -translate-y-full"
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-full will-change-transform"
               style={{
                 left: `${candle.xPercent}%`,
                 top: `${candle.yPercent}%`,
                 zIndex: 8,
-                transition: 'left 200ms ease-out, top 200ms ease-out',
               }}
             >
               {flamesLit ? (
