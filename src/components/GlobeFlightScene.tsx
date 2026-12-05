@@ -958,7 +958,7 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
                       startFlight();
                     }}
                     aria-label="Tap Munchkin in Sri Lanka to fly to Perth"
-                    className="group pointer-events-auto relative flex touch-manipulation flex-col items-center focus:outline-none"
+                    className="group pointer-events-auto relative flex touch-manipulation flex-col items-center rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#060B18]"
                   >
                     {/* Floating Tap Callout above Munchkin */}
                     <motion.span
@@ -1289,23 +1289,6 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
             )}
           </AnimatePresence>
         </div>
-
-        {phase === 'idle' && (
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.97 }}
-            onClick={startFlight}
-            className="flex min-h-[50px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl border border-[#FACC15]/50 bg-gradient-to-r from-[#17223B] via-[#1C2A4A] to-[#17223B] px-5 text-sm font-semibold text-[#FEF08A] shadow-[0_10px_28px_rgba(0,0,0,0.45)] transition-colors hover:border-[#FACC15]"
-          >
-            <span className="inline-flex h-4 w-5 items-center justify-center">
-              <svg width="18" height="10" viewBox="0 0 108 56" aria-hidden="true">
-                <ellipse cx="54" cy="28" rx="42" ry="9" fill="#FACC15" />
-                <path d="M18 28 H90" stroke="#E10600" strokeWidth="4" />
-              </svg>
-            </span>
-            <span>Fly Munchkin to Perth</span>
-          </motion.button>
-        )}
 
         {phase === 'arrived' && (
           <motion.button
