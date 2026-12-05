@@ -7,9 +7,9 @@ import {
   CAKE_COVER_OBJECT_POSITION,
   CAKE_FRAME_CANDLE_ANCHORS,
   CAKE_FRAME_FLAME_COVERS,
+  CAKE_FRAME_REGISTRATION,
   CAKE_IMAGE_ASPECT_RATIO,
   CELEBRATION_FRAME_INDEX,
-  type FlameCoverPatch,
 } from '../data/cakeCalibration';
 import type { CandleAnchor } from '../types/scenes';
 
@@ -52,60 +52,6 @@ function segmentBlend(local: number): number {
   const t = Math.max(0, Math.min(1, local));
   if (t <= WALK_BLEND_START) return 0;
   return easeInOutCubic((t - WALK_BLEND_START) / (1 - WALK_BLEND_START));
-}
-
-function sampleWalkAnchors(progress: number): CandleAnchor[] {
-  const p = Math.max(0, Math.min(1, progress));
-  const f = p * WALK_SEGMENTS;
-  const i0 = Math.min(WALK_SEGMENTS, Math.floor(f));
-  const i1 = Math.min(WALK_SEGMENTS, i0 + 1);
-  const local = segmentBlend(f - i0);
-  const a0 = CAKE_FRAME_CANDLE_ANCHORS[i0];
-  const a1 = CAKE_FRAME_CANDLE_ANCHORS[i1];
-  return lerpAnchors(a0, a1, local);
-}
-
-function sampleWalkCovers(progress: number): FlameCoverPatch[] {
-  const p = Math.max(0, Math.min(1, progress));
-  const f = p * WALK_SEGMENTS;
-  const i0 = Math.min(WALK_SEGMENTS, Math.floor(f));
-  const i1 = Math.min(WALK_SEGMENTS, i0 + 1);
-  const local = segmentBlend(f - i0);
-  const a0 = CAKE_FRAME_FLAME_COVERS[i0];
-  const a1 = CAKE_FRAME_FLAME_COVERS[i1];
-  return lerpCovers(a0, a1, local);
-}
-
-function lerpAnchors(
-  from: readonly CandleAnchor[],
-  to: readonly CandleAnchor[],
-  t: number,
-): CandleAnchor[] {
-  return to.map((a, i) => {
-    const prev = from[i] ?? a;
-    return {
-      id: a.id,
-      xPercent: prev.xPercent + (a.xPercent - prev.xPercent) * t,
-      yPercent: prev.yPercent + (a.yPercent - prev.yPercent) * t,
-    };
-  });
-}
-
-function lerpCovers(
-  from: readonly FlameCoverPatch[],
-  to: readonly FlameCoverPatch[],
-  t: number,
-): FlameCoverPatch[] {
-  return to.map((a, i) => {
-    const prev = from[i] ?? a;
-    return {
-      ...a,
-      xPercent: prev.xPercent + (a.xPercent - prev.xPercent) * t,
-      yPercent: prev.yPercent + (a.yPercent - prev.yPercent) * t,
-      widthPercent: prev.widthPercent + (a.widthPercent - prev.widthPercent) * t,
-      heightPercent: prev.heightPercent + (a.heightPercent - prev.heightPercent) * t,
-    };
-  });
 }
 
 function preloadImages(urls: readonly string[]): Promise<void> {
@@ -158,26 +104,32 @@ export function CakeStage({
   const onWalkArriveRef = useRef(onWalkArrive);
   onWalkArriveRef.current = onWalkArrive;
 
-  // Continuous flame anchors driven by walk progress (or blown-out / calibrate)
+  // After frame registration, mid-wick is locked — use the stable frame-4 anchors
+  // for the whole walk so the overlay never jumps (blown-out keeps its own anchors).
   const displayAnchors = useMemo(() => {
     if (calibratedAnchors) return calibratedAnchors;
     if (showBlownOut) return CAKE_BLOWN_OUT_ANCHORS.map((a) => ({ ...a }));
-    return sampleWalkAnchors(walkProgress);
-  }, [calibratedAnchors, showBlownOut, walkProgress]);
+    return CAKE_FRAME_CANDLE_ANCHORS[CELEBRATION_FRAME_INDEX].map((a) => ({
+      ...a,
+    }));
+  }, [calibratedAnchors, showBlownOut]);
 
-  const displayCovers = useMemo(
-    () => sampleWalkCovers(walkProgress),
-    [walkProgress],
+  const displayCovers = useMemo(() => {
+    // Covers track the same stable registered tips (frame 4)
+    return CAKE_FRAME_FLAME_COVERS[CELEBRATION_FRAME_INDEX].map((c) => ({
+      ...c,
+    }));
+  }, []);
+
+  // Keep stage transform constant during walk so registered wick screen position
+  // does not drift from a zoom/pan tween (body motion lives in the frame blend).
+  const walkStageTween = useMemo(
+    () => ({
+      scale: 1.045,
+      y: 0,
+    }),
+    [],
   );
-
-  // Soft positional tween so the stage eases toward the camera with the walk
-  const walkStageTween = useMemo(() => {
-    const p = easeInOutCubic(walkProgress);
-    return {
-      scale: 1.0 + p * 0.05,
-      y: 10 * (1 - p),
-    };
-  }, [walkProgress]);
 
   const calibrationMode = useMemo(() => {
     if (calibrationProp !== undefined) return calibrationProp;
@@ -406,7 +358,7 @@ export function CakeStage({
             top: `${coverBox.top}px`,
           }}
         >
-          {/* Stacked walk frames — continuous opacity blend driven by walkProgress */}
+          {/* Stacked walk frames — registered (translate) so mid-wick stays put, then opacity-blend */}
           {ASSETS.cakeWalkFrames.map((frameSrc, idx) => {
             const opacity = showBlownOut
               ? idx === CELEBRATION_FRAME_INDEX
@@ -414,6 +366,10 @@ export function CakeStage({
                 : 0
               : (frameOpacities[idx] ?? 0);
             const isVisible = opacity > 0.02;
+            const reg = CAKE_FRAME_REGISTRATION[idx] ?? {
+              translatePct: { x: 0, y: 0 },
+              scale: 1,
+            };
             return (
               <img
                 key={frameSrc}
@@ -430,14 +386,18 @@ export function CakeStage({
                 fetchPriority={idx === 0 ? 'high' : 'auto'}
                 data-cake-layer={idx === CELEBRATION_FRAME_INDEX ? 'walk4' : `walk${idx + 1}`}
                 data-walk-opacity={opacity.toFixed(3)}
+                data-reg-tx={reg.translatePct.x}
+                data-reg-ty={reg.translatePct.y}
                 className="absolute inset-0 h-full w-full select-none object-cover"
                 style={{
                   opacity: showBlownOut && idx === CELEBRATION_FRAME_INDEX ? 0 : opacity,
                   zIndex: isVisible ? 2 : 1,
+                  transformOrigin: '0 0',
+                  transform: `translate(${reg.translatePct.x}%, ${reg.translatePct.y}%) scale(${reg.scale})`,
                   transition: showBlownOut
                     ? `opacity ${blownFadeMs}ms ease-in-out`
                     : undefined,
-                  willChange: 'opacity',
+                  willChange: 'opacity, transform',
                 }}
               />
             );
