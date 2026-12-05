@@ -184,7 +184,7 @@ function getCharacterLighting(p: ProjectedPoint, zoom: number) {
 
 /**
  * Interactive 3D Orthographic Earth Canvas — lit sphere with directional sun shading,
- * curved dusk terminator, translucent cloud drifts, Fresnel atmosphere glow, and soft
+ * soft cloud drifts, light Fresnel atmosphere glow, and soft
  * integration with the midnight-navy/champagne-gold F1 background.
  */
 function EarthGlobeCanvas({
@@ -1163,31 +1163,44 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
                   }}
                 >
                   <svg
-                    width="54"
-                    height="28"
-                    viewBox="0 0 108 56"
+                    width="58"
+                    height="30"
+                    viewBox="0 0 116 60"
                     aria-hidden="true"
                     className="drop-shadow-[0_0_10px_rgba(250,204,21,0.55)]"
                   >
-                    {/* Navy fuselage */}
-                    <ellipse cx="54" cy="28" rx="42" ry="9" fill="#0B1A36" stroke="#E7D4A3" strokeWidth="1.2" />
+                    {/* Sleek F1-themed racing airplane (swept wings + fuselage + tail — not a rocket) */}
+                    {/* Main navy fuselage */}
+                    <ellipse cx="58" cy="30" rx="44" ry="8.5" fill="#0B1A36" stroke="#E7D4A3" strokeWidth="1.15" />
                     {/* Red racing stripe */}
-                    <path d="M18 28 H90" stroke="#E10600" strokeWidth="3.2" strokeLinecap="round" />
-                    {/* Gold accent stripe */}
-                    <path d="M22 24.5 H86" stroke="#FACC15" strokeWidth="1.4" strokeLinecap="round" opacity="0.9" />
-                    {/* Wings */}
-                    <path d="M48 28 L28 8 L36 28 L28 48 Z" fill="#122447" stroke="#E7D4A3" strokeWidth="1" />
-                    <path d="M60 28 L80 8 L72 28 L80 48 Z" fill="#122447" stroke="#E7D4A3" strokeWidth="1" />
-                    {/* Cockpit */}
-                    <ellipse cx="70" cy="26" rx="8" ry="4.5" fill="#7DD3FC" opacity="0.85" />
-                    {/* Nose cone */}
-                    <path d="M90 28 L104 28 L94 24 L94 32 Z" fill="#E10600" stroke="#FACC15" strokeWidth="0.8" />
-                    {/* Tail fin */}
-                    <path d="M18 28 L8 14 L14 28 L8 42 Z" fill="#E10600" stroke="#FACC15" strokeWidth="0.9" />
+                    <path d="M20 30 H96" stroke="#E10600" strokeWidth="3" strokeLinecap="round" />
+                    {/* Gold accent */}
+                    <path d="M24 26.5 H92" stroke="#FACC15" strokeWidth="1.3" strokeLinecap="round" opacity="0.92" />
+                    {/* Aero swept main wings */}
+                    <path
+                      d="M52 30 L18 10 L34 30 L18 50 Z"
+                      fill="#122447"
+                      stroke="#E7D4A3"
+                      strokeWidth="1"
+                    />
+                    <path
+                      d="M64 30 L98 10 L82 30 L98 50 Z"
+                      fill="#122447"
+                      stroke="#E7D4A3"
+                      strokeWidth="1"
+                    />
+                    {/* Cockpit canopy */}
+                    <ellipse cx="76" cy="27.5" rx="9" ry="4.2" fill="#7DD3FC" opacity="0.88" />
+                    {/* Pointed nose */}
+                    <path d="M96 30 L112 30 L100 25.5 L100 34.5 Z" fill="#E10600" stroke="#FACC15" strokeWidth="0.8" />
+                    {/* Vertical tail fin */}
+                    <path d="M22 30 L10 12 L16 30 L10 48 Z" fill="#E10600" stroke="#FACC15" strokeWidth="0.9" />
+                    {/* Horizontal stabilizers */}
+                    <path d="M24 30 L14 22 L18 30 L14 38 Z" fill="#1A2F55" stroke="#E7D4A3" strokeWidth="0.7" />
                     {/* Number 24 */}
                     <text
-                      x="50"
-                      y="31.5"
+                      x="54"
+                      y="33.5"
                       textAnchor="middle"
                       fontSize="9"
                       fontFamily="ui-monospace, monospace"

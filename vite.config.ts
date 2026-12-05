@@ -6,6 +6,7 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
 export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss(), basicSsl()],
+  assetsInclude: ['**/*.mp4'],
   server: {
     host: true,
     port: 5173,

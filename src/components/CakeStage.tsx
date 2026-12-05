@@ -5,8 +5,10 @@ import { audioEngine } from '../audio';
 import {
   CAKE_COVER_OBJECT_POSITION,
   CAKE_FRAME_CANDLE_ANCHORS,
+  CAKE_FRAME_FLAME_COVERS,
   CAKE_IMAGE_ASPECT_RATIO,
   CELEBRATION_FRAME_INDEX,
+  type FlameCoverPatch,
 } from '../data/cakeCalibration';
 import type { CandleAnchor } from '../types/scenes';
 
@@ -18,7 +20,7 @@ interface CakeStageProps {
   blowIntensity?: number;
   /** Sustained blow progress 0..1 — flames bend harder as it fills */
   blowProgress?: number;
-  /** Shows subtle extinguished wicks & rising smoke wisps once blown out */
+  /** Shows rising smoke wisps only once blown out */
   showSmoke?: boolean;
   /** Fires once the walk finishes on cake-walk4 */
   onWalkArrive?: () => void;
@@ -33,9 +35,62 @@ interface CoverBox {
   top: number;
 }
 
-/** Normal walking pace: ~0.8s per frame step with smooth crossfade */
-const WALK_FRAME_INTERVAL_MS = 800;
-const WALK_CROSSFADE_MS = 280;
+/** Natural walking pace with overlapping ease-in-out crossfade (no snap/dip) */
+const WALK_FRAME_INTERVAL_MS = 820;
+const WALK_CROSSFADE_MS = 480;
+
+function lerpAnchors(
+  from: readonly CandleAnchor[],
+  to: readonly CandleAnchor[],
+  t: number,
+): CandleAnchor[] {
+  return to.map((a, i) => {
+    const prev = from[i] ?? a;
+    return {
+      id: a.id,
+      xPercent: prev.xPercent + (a.xPercent - prev.xPercent) * t,
+      yPercent: prev.yPercent + (a.yPercent - prev.yPercent) * t,
+    };
+  });
+}
+
+function lerpCovers(
+  from: readonly FlameCoverPatch[],
+  to: readonly FlameCoverPatch[],
+  t: number,
+): FlameCoverPatch[] {
+  return to.map((a, i) => {
+    const prev = from[i] ?? a;
+    return {
+      ...a,
+      xPercent: prev.xPercent + (a.xPercent - prev.xPercent) * t,
+      yPercent: prev.yPercent + (a.yPercent - prev.yPercent) * t,
+      widthPercent: prev.widthPercent + (a.widthPercent - prev.widthPercent) * t,
+      heightPercent: prev.heightPercent + (a.heightPercent - prev.heightPercent) * t,
+    };
+  });
+}
+
+function preloadImages(urls: readonly string[]): Promise<void> {
+  return Promise.all(
+    urls.map(
+      (src) =>
+        new Promise<void>((resolve) => {
+          const img = new Image();
+          img.decoding = 'async';
+          img.onload = () => {
+            if (typeof img.decode === 'function') {
+              void img.decode().then(() => resolve()).catch(() => resolve());
+            } else {
+              resolve();
+            }
+          };
+          img.onerror = () => resolve();
+          img.src = src;
+        }),
+    ),
+  ).then(() => undefined);
+}
 
 export function CakeStage({
   motionMode,
@@ -52,6 +107,7 @@ export function CakeStage({
   const [activeFrame, setActiveFrame] = useState<number>(
     motionMode === 'celebrate' ? CELEBRATION_FRAME_INDEX : 0,
   );
+  const [framesReady, setFramesReady] = useState(motionMode !== 'walk');
   const [calibratedAnchors, setCalibratedAnchors] = useState<
     readonly CandleAnchor[] | null
   >(null);
@@ -63,7 +119,14 @@ export function CakeStage({
   const [displayAnchors, setDisplayAnchors] = useState<readonly CandleAnchor[]>(
     () => initialAnchors.map((a) => ({ ...a })),
   );
+  const [displayCovers, setDisplayCovers] = useState<readonly FlameCoverPatch[]>(
+    () =>
+      CAKE_FRAME_FLAME_COVERS[
+        motionMode === 'celebrate' ? CELEBRATION_FRAME_INDEX : 0
+      ].map((c) => ({ ...c })),
+  );
   const displayAnchorsRef = useRef<readonly CandleAnchor[]>(displayAnchors);
+  const displayCoversRef = useRef<readonly FlameCoverPatch[]>(displayCovers);
   const arrivedRef = useRef(false);
   const birthdayPlayedRef = useRef(false);
   const onWalkArriveRef = useRef(onWalkArrive);
@@ -92,8 +155,23 @@ export function CakeStage({
     return () => ro.disconnect();
   }, []);
 
+  // Preload + decode all 4 walk frames before starting the sequence
+  useEffect(() => {
+    if (motionMode !== 'walk') {
+      setFramesReady(true);
+      return;
+    }
+    let cancelled = false;
+    setFramesReady(false);
+    void preloadImages(CAKE_WALK_FRAMES).then(() => {
+      if (!cancelled) setFramesReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [motionMode]);
+
   // One-shot cake-walk1 → 2 → 3 → 4, then stay on frame 4 (no loop).
-  // onWalkArrive is read via ref so parent re-renders never restart the walk.
   useEffect(() => {
     arrivedRef.current = false;
     birthdayPlayedRef.current = false;
@@ -115,8 +193,10 @@ export function CakeStage({
       return;
     }
 
+    if (!framesReady) return;
+
     if (shouldReduceMotion) {
-      const id = window.setTimeout(finishWalk, 280);
+      const id = window.setTimeout(finishWalk, 80);
       return () => window.clearTimeout(id);
     }
 
@@ -136,39 +216,42 @@ export function CakeStage({
     }, WALK_FRAME_INTERVAL_MS);
 
     return () => window.clearInterval(timer);
-  }, [motionMode, shouldReduceMotion]);
+  }, [motionMode, shouldReduceMotion, framesReady]);
 
-  // Smoothly interpolate wick anchors across walk crossfades so flames stay mounted
+  // Interpolate wick anchors + flame cover patches across walk crossfades
   useEffect(() => {
-    const target =
+    const targetAnchors =
       calibratedAnchors ??
       CAKE_FRAME_CANDLE_ANCHORS[activeFrame] ??
       CAKE_FRAME_CANDLE_ANCHORS[CELEBRATION_FRAME_INDEX];
+    const targetCovers =
+      CAKE_FRAME_FLAME_COVERS[activeFrame] ??
+      CAKE_FRAME_FLAME_COVERS[CELEBRATION_FRAME_INDEX];
 
     if (shouldReduceMotion) {
-      const next = target.map((a) => ({ ...a }));
-      displayAnchorsRef.current = next;
-      setDisplayAnchors(next);
+      const nextA = targetAnchors.map((a) => ({ ...a }));
+      const nextC = targetCovers.map((c) => ({ ...c }));
+      displayAnchorsRef.current = nextA;
+      displayCoversRef.current = nextC;
+      setDisplayAnchors(nextA);
+      setDisplayCovers(nextC);
       return;
     }
 
-    const from = displayAnchorsRef.current;
+    const fromA = displayAnchorsRef.current;
+    const fromC = displayCoversRef.current;
     const start = performance.now();
     const dur = WALK_CROSSFADE_MS;
     let raf = 0;
     const tick = (now: number) => {
       const t = Math.min(1, (now - start) / dur);
       const e = t * t * (3 - 2 * t);
-      const next = target.map((a, i) => {
-        const prev = from[i] ?? a;
-        return {
-          id: a.id,
-          xPercent: prev.xPercent + (a.xPercent - prev.xPercent) * e,
-          yPercent: prev.yPercent + (a.yPercent - prev.yPercent) * e,
-        };
-      });
-      displayAnchorsRef.current = next;
-      setDisplayAnchors(next);
+      const nextA = lerpAnchors(fromA, targetAnchors, e);
+      const nextC = lerpCovers(fromC, targetCovers, e);
+      displayAnchorsRef.current = nextA;
+      displayCoversRef.current = nextC;
+      setDisplayAnchors(nextA);
+      setDisplayCovers(nextC);
       if (t < 1) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -199,9 +282,11 @@ export function CakeStage({
 
   const candleCenter = useMemo(() => {
     const avgX =
-      frameAnchors.reduce((sum, a) => sum + a.xPercent, 0) / Math.max(1, frameAnchors.length);
+      frameAnchors.reduce((sum, a) => sum + a.xPercent, 0) /
+      Math.max(1, frameAnchors.length);
     const avgY =
-      frameAnchors.reduce((sum, a) => sum + a.yPercent, 0) / Math.max(1, frameAnchors.length);
+      frameAnchors.reduce((sum, a) => sum + a.yPercent, 0) /
+      Math.max(1, frameAnchors.length);
     return { xPercent: avgX, yPercent: avgY };
   }, [frameAnchors]);
 
@@ -226,6 +311,7 @@ export function CakeStage({
   const clampedBlow = Math.max(0, Math.min(1, blowIntensity));
   const clampedProgress = Math.max(0, Math.min(1, blowProgress));
   const air = Math.max(clampedBlow, clampedProgress * 0.85);
+  const crossfadeMs = shouldReduceMotion ? 60 : WALK_CROSSFADE_MS;
 
   return (
     <div
@@ -255,6 +341,7 @@ export function CakeStage({
             : { duration: 2.8, repeat: Infinity, ease: 'easeInOut' }
         }
       >
+        {/* Single character/stage wrapper — all frames + flames share this box */}
         <div
           onClick={calibrationMode ? handleCalibrateClick : undefined}
           className={calibrationMode ? 'pointer-events-auto absolute' : 'absolute'}
@@ -265,6 +352,7 @@ export function CakeStage({
             top: `${coverBox.top}px`,
           }}
         >
+          {/* Stacked absolute walk frames with overlapping opacity crossfade */}
           {ASSETS.cakeWalkFrames.map((frameSrc, idx) => {
             const isActive = idx === activeFrame;
             return (
@@ -280,17 +368,37 @@ export function CakeStage({
                 draggable={false}
                 decoding="async"
                 loading="eager"
+                fetchPriority={idx === 0 ? 'high' : 'auto'}
                 className="absolute inset-0 h-full w-full select-none object-cover will-change-[opacity]"
                 style={{
                   opacity: isActive ? 1 : 0,
                   zIndex: isActive ? 2 : 1,
-                  transition: `opacity ${shouldReduceMotion ? 80 : WALK_CROSSFADE_MS}ms ease-in-out`,
+                  transition: `opacity ${crossfadeMs}ms ease-in-out`,
                 }}
               />
             );
           })}
 
-          {/* Warm golden candlelight glow */}
+          {/* Soft patches hide baked painted flames + smoke (always on; no double/ghost) */}
+          {displayCovers.map((patch) => (
+            <div
+              key={patch.id}
+              data-flame-cover={patch.id}
+              aria-hidden="true"
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+              style={{
+                left: `${patch.xPercent}%`,
+                top: `${patch.yPercent}%`,
+                width: `${patch.widthPercent}%`,
+                height: `${patch.heightPercent}%`,
+                zIndex: 5,
+                background: patch.gradient,
+                filter: 'blur(0.85px)',
+              }}
+            />
+          ))}
+
+          {/* Warm golden candlelight glow — only while lit */}
           {flamesLit && (
             <motion.div
               aria-hidden="true"
@@ -320,7 +428,7 @@ export function CakeStage({
             />
           )}
 
-          {/* Persistent flame mounts (keyed by candle id) — positions lerp with walk frames */}
+          {/* Persistent flame mounts (percentage of image box; lerp with walk) */}
           {frameAnchors.map((candle, idx) => (
             <div
               key={candle.id}
@@ -339,7 +447,6 @@ export function CakeStage({
                     transformOrigin: 'bottom center',
                   }}
                 >
-                  {/* Soft ambient halo */}
                   <motion.div
                     aria-hidden="true"
                     className="absolute -top-5 h-14 w-14 rounded-full blur-md"
@@ -360,7 +467,6 @@ export function CakeStage({
                     }}
                   />
 
-                  {/* Layered living flame: outer / mid / core */}
                   <motion.div
                     className="relative origin-bottom"
                     animate={
@@ -388,7 +494,6 @@ export function CakeStage({
                       delay: idx * 0.09,
                     }}
                   >
-                    {/* Outer flame */}
                     <motion.div
                       className="relative h-8 w-[18px] origin-bottom rounded-t-full rounded-b-[55%]"
                       style={{
@@ -422,7 +527,6 @@ export function CakeStage({
                         ease: 'easeInOut',
                       }}
                     >
-                      {/* Mid flame */}
                       <div
                         className="absolute bottom-[3px] left-1/2 h-5 w-[10px] -translate-x-1/2 rounded-t-full rounded-b-[50%]"
                         style={{
@@ -430,7 +534,6 @@ export function CakeStage({
                             'radial-gradient(ellipse at 50% 70%, #FEF08A 0%, #FDBA74 60%, transparent 100%)',
                         }}
                       />
-                      {/* Hot white-blue core */}
                       <motion.div
                         className="absolute bottom-[5px] left-1/2 h-3.5 w-[5px] -translate-x-1/2 rounded-full bg-white/95 blur-[0.3px]"
                         animate={
@@ -457,15 +560,10 @@ export function CakeStage({
                     transformOrigin: 'bottom center',
                   }}
                 >
-                  <div className="h-2 w-[2.5px] rounded-full bg-[#1C1410] shadow-[0_0_4px_rgba(0,0,0,0.7)]" />
-                  <motion.div
-                    initial={{ opacity: 0.9, scale: 1 }}
-                    animate={{ opacity: 0, scale: 0.5 }}
-                    transition={{ duration: 1.8, ease: 'easeOut' }}
-                    className="-mt-2 h-1.5 w-1.5 rounded-full bg-orange-400 blur-[0.8px]"
-                  />
+                  {/* Extinguished wick only — no ember flash */}
+                  <div className="h-2 w-[2.5px] rounded-full bg-[#1C1410]" />
 
-                  {/* Curling rising smoke wisps */}
+                  {/* Animated smoke ONLY after blow-out */}
                   {showSmoke && (
                     <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2">
                       {(shouldReduceMotion ? [0] : [0, 1, 2]).map((wisp) => (

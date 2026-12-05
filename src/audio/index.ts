@@ -1,1 +1,1 @@
-export { audioEngine, type SceneMusicTheme } from './engine';
+export { audioEngine, type SceneMusicTheme, type BedMode } from './engine';
