@@ -1211,13 +1211,14 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
               transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
               className="relative flex w-full max-w-[330px] flex-col items-center"
             >
-              <div className="relative aspect-square w-full overflow-hidden rounded-[28px] border border-[#E7D4A3]/45 bg-[#090D1A] shadow-[0_24px_60px_rgba(0,0,0,0.72)]">
+              <div className="relative flex w-full max-h-[min(58dvh,460px)] aspect-[9/16] items-center justify-center overflow-hidden rounded-[28px] border border-[#E7D4A3]/45 bg-[#060B18] p-2 shadow-[0_24px_60px_rgba(0,0,0,0.72)] sm:p-3">
                 <img
                   src={ASSETS.globeCouple}
                   alt="Munchkin and Cookie reunited across the globe"
-                  className="h-full w-full object-cover"
+                  className="h-full w-full object-contain object-center"
+                  data-globe-couple
                 />
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#090D1A]/90 via-[#090D1A]/30 to-transparent p-4">
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#090D1A]/88 via-[#090D1A]/25 to-transparent p-4">
                   <div className="inline-flex items-center gap-1.5 rounded-full border border-[#E7D4A3]/40 bg-[#090D1A]/80 px-3 py-1 font-telemetry text-[10px] tracking-[0.16em] text-[#FEF08A] uppercase">
                     <Heart className="h-3 w-3 fill-[#E10600] text-[#E10600]" />
                     <span>Touchdown • Perth</span>
