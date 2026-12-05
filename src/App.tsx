@@ -3,6 +3,7 @@ import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { DEFERRED_ASSET_URLS, PRIORITY_ASSET_URLS } from './assets';
 import { usePreloadAssets } from './hooks/usePreloadAssets';
 import type { SceneId } from './types/scenes';
+import { AudioControls } from './components/AudioControls';
 import { VaultScene } from './components/VaultScene';
 import { GlobeFlightScene } from './components/GlobeFlightScene';
 import { CakeWalkScene } from './components/CakeWalkScene';
@@ -10,18 +11,16 @@ import { CelebrationScene } from './components/CelebrationScene';
 import { LettersCouponsScene } from './components/LettersCouponsScene';
 
 const sceneVariants = {
-  initial: { opacity: 0, scale: 0.985, y: 10 },
+  initial: { opacity: 0, y: 8 },
   animate: {
     opacity: 1,
-    scale: 1,
     y: 0,
-    transition: { duration: 0.46, ease: [0.22, 1, 0.36, 1] as const },
+    transition: { duration: 0.5, ease: [0.22, 1, 0.36, 1] as const },
   },
   exit: {
     opacity: 0,
-    scale: 1.01,
-    y: -8,
-    transition: { duration: 0.3, ease: [0.4, 0, 1, 1] as const },
+    y: -6,
+    transition: { duration: 0.32, ease: [0.4, 0, 1, 1] as const },
   },
 };
 
@@ -57,6 +56,7 @@ export default function App() {
       >
         {/* Mobile-first full-bleed viewport (scenes handle safe-area padding internally); centered phone frame on desktop */}
         <main className="relative h-dvh min-h-dvh w-full max-w-[430px] mx-auto overflow-hidden bg-[#090D1A] sm:h-[min(860px,94dvh)] sm:min-h-0 sm:rounded-[36px] sm:border sm:border-white/12 sm:ring-1 sm:ring-[#E7D4A3]/18 sm:shadow-[0_28px_90px_rgba(0,0,0,0.78)]">
+          <AudioControls />
           <AnimatePresence mode="wait">
             {scene === 'vault' && (
               <motion.section
@@ -65,7 +65,7 @@ export default function App() {
                 initial="initial"
                 animate="animate"
                 exit="exit"
-                className="h-full w-full"
+                className="absolute inset-0 h-full w-full"
               >
                 <VaultScene onUnlock={() => setScene('map')} />
               </motion.section>
@@ -78,7 +78,7 @@ export default function App() {
                 initial="initial"
                 animate="animate"
                 exit="exit"
-                className="h-full w-full"
+                className="absolute inset-0 h-full w-full"
               >
                 <GlobeFlightScene onContinue={() => setScene('cake')} />
               </motion.section>
@@ -91,7 +91,7 @@ export default function App() {
                 initial="initial"
                 animate="animate"
                 exit="exit"
-                className="h-full w-full"
+                className="absolute inset-0 h-full w-full"
               >
                 <CakeWalkScene onCandlesBlown={() => setScene('celebration')} />
               </motion.section>
@@ -104,7 +104,7 @@ export default function App() {
                 initial="initial"
                 animate="animate"
                 exit="exit"
-                className="h-full w-full"
+                className="absolute inset-0 h-full w-full"
               >
                 <CelebrationScene onOpenLetters={() => setScene('letters')} />
               </motion.section>
@@ -117,7 +117,7 @@ export default function App() {
                 initial="initial"
                 animate="animate"
                 exit="exit"
-                className="h-full w-full"
+                className="absolute inset-0 h-full w-full"
               >
                 <LettersCouponsScene
                   redeemedCoupons={redeemedCoupons}

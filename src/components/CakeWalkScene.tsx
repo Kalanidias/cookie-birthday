@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Mic, MicOff, Sparkles, Wind } from 'lucide-react';
 import { CakeStage } from './CakeStage';
+import { audioEngine } from '../audio';
 import { useBlowDetector } from '../hooks/useBlowDetector';
 
 interface CakeWalkSceneProps {
@@ -12,9 +13,15 @@ export function CakeWalkScene({ onCandlesBlown }: CakeWalkSceneProps) {
   const [walkComplete, setWalkComplete] = useState(false);
   const completedRef = useRef(false);
 
+  const handleWalkArrive = useCallback(() => {
+    setWalkComplete(true);
+  }, []);
+
   const triggerBlown = useCallback(() => {
     if (completedRef.current) return;
     completedRef.current = true;
+    audioEngine.setMicDuck(false);
+    audioEngine.playCandlePuff();
     onCandlesBlown();
   }, [onCandlesBlown]);
 
@@ -27,29 +34,37 @@ export function CakeWalkScene({ onCandlesBlown }: CakeWalkSceneProps) {
     stopListening,
   } = useBlowDetector(triggerBlown);
 
+  // Duck procedural music while mic is listening to avoid feedback / false blow triggers
+  useEffect(() => {
+    audioEngine.setMicDuck(micStatus === 'listening');
+    return () => audioEngine.setMicDuck(false);
+  }, [micStatus]);
+
   useEffect(() => {
     return () => {
       stopListening();
+      audioEngine.setMicDuck(false);
     };
   }, [stopListening]);
 
   const isMicError =
     micStatus === 'denied' || micStatus === 'unsupported' || micStatus === 'insecure';
 
+  const showBlowMeter =
+    walkComplete && (micStatus === 'listening' || progress > 0.02);
+
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#090D1A]">
-      {/* Full-bleed edge-to-edge 100dvh CakeStage with continuous walk animation & locked flames */}
       <CakeStage
         flamesLit={true}
         blowIntensity={intensity}
+        blowProgress={progress}
         motionMode="walk"
-        onWalkArrive={() => setWalkComplete(true)}
+        onWalkArrive={handleWalkArrive}
       />
 
-      {/* Overlaid Safe-Area UI Layer: Floating Top Telemetry + Bottom Frosted Prompt Card */}
       <div className="scene-safe-padding pointer-events-none relative z-10 flex h-full w-full flex-col justify-between">
-        {/* Clean Floating Top Telemetry */}
-        <header className="flex items-center justify-between">
+        <header className="flex items-center justify-between pr-12">
           <div className="inline-flex items-center gap-2 rounded-full border border-[#E7D4A3]/25 bg-[#090D1A]/65 px-3 py-1.5 backdrop-blur-md">
             <span className="h-1.5 w-1.5 rounded-full bg-[#FACC15] shadow-[0_0_8px_#FACC15]" />
             <span className="font-telemetry text-[10px] tracking-[0.2em] text-[#E7D4A3] uppercase">
@@ -61,7 +76,6 @@ export function CakeWalkScene({ onCandlesBlown }: CakeWalkSceneProps) {
           </span>
         </header>
 
-        {/* Bottom Frosted-Glass Prompt Card positioned below Munchkin & the cake */}
         <div className="pointer-events-auto shrink-0">
           <AnimatePresence mode="wait">
             {!walkComplete ? (
@@ -99,13 +113,12 @@ export function CakeWalkScene({ onCandlesBlown }: CakeWalkSceneProps) {
                   </span>
                 </div>
 
-                {/* Live Blow Meter when mic is active */}
-                {micStatus === 'listening' && (
+                {showBlowMeter && (
                   <div className="mt-2.5">
                     <div className="mb-1 flex items-center justify-between font-telemetry text-[10px] tracking-wider text-[#E7D4A3]/90 uppercase">
                       <span className="flex items-center gap-1.5">
                         <Wind className="h-3 w-3 text-[#FACC15]" />
-                        Airflow Sensor
+                        {progress > 0.08 ? 'Keep blowing!' : 'Airflow Sensor'}
                       </span>
                       <span className="tabular-nums">{Math.round(progress * 100)}%</span>
                     </div>
@@ -113,14 +126,19 @@ export function CakeWalkScene({ onCandlesBlown }: CakeWalkSceneProps) {
                       <motion.div
                         className="h-full rounded-full bg-gradient-to-r from-[#E7D4A3] via-[#FACC15] to-[#E10600]"
                         style={{
-                          width: `${Math.max(6, Math.round(Math.max(progress, intensity * 0.45) * 100))}%`,
+                          width: `${Math.max(6, Math.round(Math.max(progress, intensity * 0.35) * 100))}%`,
                         }}
                       />
                     </div>
+                    {progress > 0.12 && progress < 0.98 && (
+                      <p className="mt-1.5 text-center text-[11px] text-[#FEF08A]/90">
+                        <Sparkles className="mr-1 inline h-3 w-3" />
+                        Almost there — keep going!
+                      </p>
+                    )}
                   </div>
                 )}
 
-                {/* Helpful permission / HTTPS guidance with retry */}
                 {errorMessage && (
                   <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-amber-300/30 bg-amber-400/12 px-3 py-2 text-[11px] leading-snug text-amber-100">
                     <MicOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
@@ -128,11 +146,11 @@ export function CakeWalkScene({ onCandlesBlown }: CakeWalkSceneProps) {
                   </div>
                 )}
 
-                {/* Single Full-Width Prominent "Blow into Mic" Action Button */}
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.97 }}
                   onClick={() => {
+                    void audioEngine.unlockFromGesture();
                     if (micStatus === 'listening') {
                       stopListening();
                     } else {

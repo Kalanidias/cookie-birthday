@@ -8,8 +8,9 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { Globe2, Heart, Plane, RotateCcw, Sparkles } from 'lucide-react';
+import { Globe2, Heart, RotateCcw, Sparkles } from 'lucide-react';
 import { ASSETS } from '../assets';
+import { audioEngine } from '../audio';
 import { WORLD_LANDMASSES } from '../data/worldLandmarks';
 
 interface GlobeFlightSceneProps {
@@ -214,39 +215,22 @@ function EarthGlobeCanvas({
     const baseR = size * 0.43;
     const R = baseR * view.zoom;
 
-    // 0. Soft cosmic drop-shadow offset toward lower-right (opposite upper-left sunlight)
-    const dropShadowGrad = ctx.createRadialGradient(
-      cx + R * 0.14,
-      cy + R * 0.16,
-      R * 0.72,
-      cx + R * 0.12,
-      cy + R * 0.14,
-      R * 1.24,
-    );
-    dropShadowGrad.addColorStop(0, 'rgba(2, 6, 18, 0.78)');
-    dropShadowGrad.addColorStop(0.55, 'rgba(3, 8, 22, 0.42)');
-    dropShadowGrad.addColorStop(1, 'rgba(3, 8, 22, 0)');
-    ctx.fillStyle = dropShadowGrad;
-    ctx.beginPath();
-    ctx.arc(cx + R * 0.12, cy + R * 0.14, R * 1.24, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 1. Multi-layer atmospheric scattering halo + warm champagne-gold F1 cosmic mist
+    // 1. Clean atmospheric glow (no dirty under-globe shadow halo)
     const outerAtmo = ctx.createRadialGradient(
       cx - R * 0.12,
       cy - R * 0.12,
-      R * 0.88,
+      R * 0.9,
       cx,
       cy,
-      R * 1.26,
+      R * 1.18,
     );
-    outerAtmo.addColorStop(0, 'rgba(110, 206, 255, 0.38)');
-    outerAtmo.addColorStop(0.32, 'rgba(62, 162, 240, 0.2)');
-    outerAtmo.addColorStop(0.65, 'rgba(231, 212, 163, 0.08)');
+    outerAtmo.addColorStop(0, 'rgba(120, 210, 255, 0.32)');
+    outerAtmo.addColorStop(0.4, 'rgba(70, 168, 240, 0.14)');
+    outerAtmo.addColorStop(0.75, 'rgba(231, 212, 163, 0.06)');
     outerAtmo.addColorStop(1, 'rgba(6, 14, 34, 0)');
     ctx.fillStyle = outerAtmo;
     ctx.beginPath();
-    ctx.arc(cx, cy, R * 1.26, 0, Math.PI * 2);
+    ctx.arc(cx, cy, R * 1.18, 0, Math.PI * 2);
     ctx.fill();
 
     // Clip to planet disc
@@ -517,6 +501,14 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
   const rafRef = useRef<number | null>(null);
   const focusRafRef = useRef<number | null>(null);
   const advanceTimerRef = useRef<number | null>(null);
+  const lastChimeRef = useRef(0);
+
+  const playTravelChimeThrottled = useCallback((minGapMs = 420) => {
+    const now = performance.now();
+    if (now - lastChimeRef.current < minGapMs) return;
+    lastChimeRef.current = now;
+    audioEngine.playTravelChime();
+  }, []);
 
   // Responsive square globe size that fits cleanly on 360x640, 390x844, 430x932 & desktop
   useEffect(() => {
@@ -686,6 +678,7 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
 
     e.currentTarget.setPointerCapture(e.pointerId);
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    playTravelChimeThrottled(520);
 
     if (pointersRef.current.size === 1) {
       isDraggingRef.current = true;
@@ -752,6 +745,7 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
   const handleWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
     if (phase === 'arrived') return;
     const factor = e.deltaY < 0 ? 1.08 : 0.92;
+    playTravelChimeThrottled(380);
     setView((curr) => ({
       ...curr,
       zoom: clamp(curr.zoom * factor, MIN_ZOOM, MAX_ZOOM),
@@ -760,6 +754,8 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
 
   const startFlight = () => {
     if (phase !== 'idle') return;
+    void audioEngine.unlockFromGesture();
+    audioEngine.playTravelChime();
     smoothAnimateViewTo(DEFAULT_VIEW, 480);
     setPhase('flying');
 
@@ -805,6 +801,14 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
   const slLight = getCharacterLighting(slProj, view.zoom);
   const perthLight = getCharacterLighting(perthProj, view.zoom);
 
+  // Round to whole CSS pixels to avoid sub-pixel jitter on chibis / plane
+  const slX = Math.round(slProj.x);
+  const slY = Math.round(slProj.y);
+  const perthX = Math.round(perthProj.x);
+  const perthY = Math.round(perthProj.y);
+  const planeX = Math.round(planeProj.x);
+  const planeY = Math.round(planeProj.y);
+
   return (
     <div className="scene-safe-padding relative flex h-full w-full flex-col justify-between overflow-hidden bg-[#060B18]">
       {/* Cosmic midnight-navy + subtle champagne-gold F1 ambient backdrop */}
@@ -828,7 +832,7 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
       />
 
       {/* Top Flight Telemetry Header */}
-      <header className="relative z-20 flex items-center justify-between border-b border-white/10 pb-2.5">
+      <header className="relative z-20 flex items-center justify-between border-b border-white/10 pr-12 pb-2.5">
         <div className="flex items-center gap-2">
           <Globe2 className="h-3.5 w-3.5 text-[#E7D4A3]" />
           <span className="font-telemetry text-[10px] tracking-[0.2em] text-[#E7D4A3]/90 uppercase">
@@ -839,7 +843,10 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
           {!isDefaultView && phase !== 'arrived' && (
             <button
               type="button"
-              onClick={() => smoothAnimateViewTo(DEFAULT_VIEW)}
+              onClick={() => {
+                playTravelChimeThrottled(200);
+                smoothAnimateViewTo(DEFAULT_VIEW);
+              }}
               className="flex items-center gap-1 rounded-full border border-[#E7D4A3]/40 bg-[#10172A]/85 px-2.5 py-0.5 font-telemetry text-[9px] tracking-[0.14em] text-[#E7D4A3] uppercase transition-colors hover:border-[#FACC15]"
             >
               <RotateCcw className="h-2.5 w-2.5" />
@@ -972,16 +979,20 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
                 <div
                   className="pointer-events-none absolute z-20"
                   style={{
-                    left: slProj.x,
-                    top: slProj.y,
-                    transform: `translate(-50%, -100%) scale(${slLight.depthScale})`,
+                    left: slX,
+                    top: slY,
+                    transform: `translate3d(-50%, -100%, 0) scale(${slLight.depthScale.toFixed(3)})`,
                     transformOrigin: 'bottom center',
                     opacity: slLight.horizonOpacity,
+                    willChange: 'transform, opacity',
                   }}
                 >
                   <button
                     type="button"
-                    onClick={startFlight}
+                    onClick={() => {
+                      playTravelChimeThrottled(200);
+                      startFlight();
+                    }}
                     aria-label="Tap Munchkin in Sri Lanka to fly to Perth"
                     className="group pointer-events-auto relative flex touch-manipulation flex-col items-center focus:outline-none"
                   >
@@ -1036,20 +1047,20 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
                         className="pointer-events-none absolute -bottom-0.5 h-1.5 w-7 rounded-full bg-[#020612]/90 blur-[1.2px]"
                       />
 
-                      {/* Animated full-body Munchkin cutout: idle breathing, sway & periodic joyful hop */}
+                      {/* Smooth GPU-only idle: breathing + gentle sway/hop (no layout thrash) */}
                       <motion.div
                         animate={
                           shouldReduceMotion
                             ? { y: 0, rotate: 0, scaleY: 1, scaleX: 1 }
                             : {
-                                y: [0, -1.8, -7.5, -1.2, 0],
-                                rotate: [0, -2.2, 2.6, -1.2, 0],
-                                scaleY: [1, 1.022, 0.98, 1.018, 1],
-                                scaleX: [1, 0.985, 1.02, 0.99, 1],
+                                y: [0, -1.2, -5, -0.8, 0],
+                                rotate: [0, -1.4, 1.6, -0.8, 0],
+                                scaleY: [1, 1.014, 0.988, 1.01, 1],
+                                scaleX: [1, 0.992, 1.012, 0.995, 1],
                               }
                         }
                         transition={{
-                          duration: 3.4,
+                          duration: 3.6,
                           times: [0, 0.42, 0.56, 0.72, 1],
                           repeat: Infinity,
                           ease: 'easeInOut',
@@ -1083,11 +1094,12 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
                 <div
                   className="pointer-events-none absolute z-20 flex flex-col items-center"
                   style={{
-                    left: perthProj.x,
-                    top: perthProj.y,
-                    transform: `translate(-50%, -100%) scale(${perthLight.depthScale})`,
+                    left: perthX,
+                    top: perthY,
+                    transform: `translate3d(-50%, -100%, 0) scale(${perthLight.depthScale.toFixed(3)})`,
                     transformOrigin: 'bottom center',
                     opacity: perthLight.horizonOpacity,
+                    willChange: 'transform, opacity',
                   }}
                 >
                   <div className="relative flex flex-col items-center">
@@ -1123,20 +1135,20 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
                       className="pointer-events-none absolute -bottom-0.5 h-1.5 w-7 rounded-full bg-[#020612]/90 blur-[1.2px]"
                     />
 
-                    {/* Animated full-body Cookie cutout: idle breathing & excited sway/bob */}
+                    {/* Smooth GPU-only idle: breathing & gentle bob */}
                     <motion.div
                       animate={
                         shouldReduceMotion
                           ? { y: 0, rotate: 0, scaleY: 1, scaleX: 1 }
                           : {
-                              y: [0, -4.5, -0.5, -2.5, 0],
-                              rotate: [0, 2.2, -1.8, 1.4, 0],
-                              scaleY: [1, 1.024, 0.986, 1.014, 1],
-                              scaleX: [1, 0.985, 1.016, 0.992, 1],
+                              y: [0, -3, -0.4, -1.6, 0],
+                              rotate: [0, 1.4, -1.1, 0.9, 0],
+                              scaleY: [1, 1.014, 0.99, 1.008, 1],
+                              scaleX: [1, 0.992, 1.01, 0.996, 1],
                             }
                       }
                       transition={{
-                        duration: 2.6,
+                        duration: 2.9,
                         repeat: Infinity,
                         ease: 'easeInOut',
                         delay: 0.45,
@@ -1164,20 +1176,52 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
                 </div>
               )}
 
-              {/* Animated Plane flying across the 3D Great-Circle Arc */}
+              {/* F1-themed sleek racing plane on the great-circle arc */}
               {phase === 'flying' && planeProj.cosC > 0 && (
                 <div
-                  className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2"
-                  style={{ left: planeProj.x, top: planeProj.y }}
+                  className="pointer-events-none absolute z-30"
+                  style={{
+                    left: planeX,
+                    top: planeY,
+                    transform: `translate3d(-50%, -50%, 0) rotate(${planeAngleDeg}deg)`,
+                    willChange: 'transform',
+                  }}
                 >
-                  <div
-                    className="relative flex items-center justify-center"
-                    style={{ transform: `rotate(${planeAngleDeg + 45}deg)` }}
+                  <svg
+                    width="54"
+                    height="28"
+                    viewBox="0 0 108 56"
+                    aria-hidden="true"
+                    className="drop-shadow-[0_0_10px_rgba(250,204,21,0.55)]"
                   >
-                    <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[#FEF08A]/70 bg-[#0A1326]/90 shadow-[0_0_24px_rgba(250,204,21,0.8)]">
-                      <Plane className="h-5 w-5 text-[#FEF08A]" />
-                    </div>
-                  </div>
+                    {/* Navy fuselage */}
+                    <ellipse cx="54" cy="28" rx="42" ry="9" fill="#0B1A36" stroke="#E7D4A3" strokeWidth="1.2" />
+                    {/* Red racing stripe */}
+                    <path d="M18 28 H90" stroke="#E10600" strokeWidth="3.2" strokeLinecap="round" />
+                    {/* Gold accent stripe */}
+                    <path d="M22 24.5 H86" stroke="#FACC15" strokeWidth="1.4" strokeLinecap="round" opacity="0.9" />
+                    {/* Wings */}
+                    <path d="M48 28 L28 8 L36 28 L28 48 Z" fill="#122447" stroke="#E7D4A3" strokeWidth="1" />
+                    <path d="M60 28 L80 8 L72 28 L80 48 Z" fill="#122447" stroke="#E7D4A3" strokeWidth="1" />
+                    {/* Cockpit */}
+                    <ellipse cx="70" cy="26" rx="8" ry="4.5" fill="#7DD3FC" opacity="0.85" />
+                    {/* Nose cone */}
+                    <path d="M90 28 L104 28 L94 24 L94 32 Z" fill="#E10600" stroke="#FACC15" strokeWidth="0.8" />
+                    {/* Tail fin */}
+                    <path d="M18 28 L8 14 L14 28 L8 42 Z" fill="#E10600" stroke="#FACC15" strokeWidth="0.9" />
+                    {/* Number 24 */}
+                    <text
+                      x="50"
+                      y="31.5"
+                      textAnchor="middle"
+                      fontSize="9"
+                      fontFamily="ui-monospace, monospace"
+                      fontWeight="700"
+                      fill="#FEF08A"
+                    >
+                      24
+                    </text>
+                  </svg>
                 </div>
               )}
             </motion.div>
@@ -1269,7 +1313,12 @@ export function GlobeFlightScene({ onContinue }: GlobeFlightSceneProps) {
             onClick={startFlight}
             className="flex min-h-[50px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl border border-[#FACC15]/50 bg-gradient-to-r from-[#17223B] via-[#1C2A4A] to-[#17223B] px-5 text-sm font-semibold text-[#FEF08A] shadow-[0_10px_28px_rgba(0,0,0,0.45)] transition-colors hover:border-[#FACC15]"
           >
-            <Plane className="h-4 w-4 text-[#FACC15]" />
+            <span className="inline-flex h-4 w-5 items-center justify-center">
+              <svg width="18" height="10" viewBox="0 0 108 56" aria-hidden="true">
+                <ellipse cx="54" cy="28" rx="42" ry="9" fill="#FACC15" />
+                <path d="M18 28 H90" stroke="#E10600" strokeWidth="4" />
+              </svg>
+            </span>
             <span>Fly Munchkin to Perth</span>
           </motion.button>
         )}

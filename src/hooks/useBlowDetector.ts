@@ -251,11 +251,12 @@ export function useBlowDetector(onBlowComplete: () => void): BlowDetectorState {
         const normalizedIntensity = Math.min(1, Math.max(0, rawScore / 0.44));
         setIntensity(normalizedIntensity);
 
+        // Build gradually while blowing — does not extinguish instantly
         if (normalizedIntensity > 0.32) {
-          const rate = 1.9 + normalizedIntensity * 1.1;
+          const rate = 0.55 + normalizedIntensity * 0.55;
           progressRef.current = Math.min(1, progressRef.current + rate * dt);
         } else {
-          progressRef.current = Math.max(0, progressRef.current - 0.85 * dt);
+          progressRef.current = Math.max(0, progressRef.current - 0.42 * dt);
         }
 
         setProgress(progressRef.current);

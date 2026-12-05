@@ -10,6 +10,7 @@ import {
   Ticket,
   X,
 } from 'lucide-react';
+import { audioEngine } from '../audio';
 import {
   BIRTHDAY_LETTERS,
   PIT_STOP_COUPONS,
@@ -41,6 +42,7 @@ export function LettersCouponsScene({
     if (sheet.kind === 'none') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        audioEngine.playPaperClose();
         setSheet({ kind: 'none' });
       }
     };
@@ -51,8 +53,14 @@ export function LettersCouponsScene({
   const activeLetter: BirthdayLetter | null =
     sheet.kind === 'letter' ? BIRTHDAY_LETTERS[sheet.index] ?? null : null;
 
+  const closeSheet = () => {
+    audioEngine.playPaperClose();
+    setSheet({ kind: 'none' });
+  };
+
   const goPrevLetter = () => {
     if (sheet.kind !== 'letter') return;
+    audioEngine.playCardSwitch();
     const prevIdx =
       (sheet.index - 1 + BIRTHDAY_LETTERS.length) % BIRTHDAY_LETTERS.length;
     setSheet({ kind: 'letter', index: prevIdx });
@@ -60,6 +68,7 @@ export function LettersCouponsScene({
 
   const goNextLetter = () => {
     if (sheet.kind !== 'letter') return;
+    audioEngine.playCardSwitch();
     const nextIdx = (sheet.index + 1) % BIRTHDAY_LETTERS.length;
     setSheet({ kind: 'letter', index: nextIdx });
   };
@@ -79,7 +88,7 @@ export function LettersCouponsScene({
       {/* Scrollable Hub Container */}
       <div className="keepsake-scroll scene-safe-padding relative z-10 flex h-full flex-col overflow-y-auto">
         {/* Top Bar */}
-        <header className="flex items-center justify-between border-b border-white/10 pb-2.5">
+        <header className="flex items-center justify-between border-b border-white/10 pr-12 pb-2.5">
           <div className="flex items-center gap-2">
             <span className="h-1.5 w-1.5 rounded-full bg-[#E7D4A3] shadow-[0_0_8px_#E7D4A3]" />
             <span className="font-telemetry text-[10px] tracking-[0.2em] text-[#E7D4A3]/85 uppercase">
@@ -119,7 +128,10 @@ export function LettersCouponsScene({
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: idx * 0.07, duration: 0.4 }}
                 whileTap={{ scale: 0.98 }}
-                onClick={() => setSheet({ kind: 'letter', index: idx })}
+                onClick={() => {
+                  audioEngine.playPaperOpen();
+                  setSheet({ kind: 'letter', index: idx });
+                }}
                 className="group glass-keepsake relative flex w-full touch-manipulation items-center gap-3.5 rounded-2xl p-4 text-left transition-all hover:border-[#E7D4A3]/40"
               >
                 {/* Wax-seal crest */}
@@ -154,7 +166,10 @@ export function LettersCouponsScene({
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.24, duration: 0.4 }}
             whileTap={{ scale: 0.98 }}
-            onClick={() => setSheet({ kind: 'coupons' })}
+            onClick={() => {
+              audioEngine.playTicketClaim();
+              setSheet({ kind: 'coupons' });
+            }}
             className="group relative flex w-full touch-manipulation items-center gap-3.5 rounded-2xl border border-dashed border-[#FACC15]/45 bg-gradient-to-br from-[#17223B]/90 via-[#10172A]/95 to-[#090D1A]/95 p-4 text-left shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-all hover:border-[#FACC15]/75"
           >
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#FACC15]/40 bg-[#FACC15]/12 text-[#FACC15]">
@@ -205,7 +220,7 @@ export function LettersCouponsScene({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.22 }}
-            onClick={() => setSheet({ kind: 'none' })}
+            onClick={closeSheet}
             className="modal-safe-padding absolute inset-0 z-40 flex items-center justify-center bg-black/75 backdrop-blur-sm"
           >
             {sheet.kind === 'letter' && activeLetter && (
@@ -231,7 +246,7 @@ export function LettersCouponsScene({
                   <button
                     type="button"
                     aria-label="Close letter"
-                    onClick={() => setSheet({ kind: 'none' })}
+                    onClick={closeSheet}
                     className="flex h-10 w-10 touch-manipulation items-center justify-center rounded-full border border-white/10 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white"
                   >
                     <X className="h-4 w-4" />
@@ -273,7 +288,10 @@ export function LettersCouponsScene({
 
                   <button
                     type="button"
-                    onClick={() => setSheet({ kind: 'coupons' })}
+                    onClick={() => {
+                      audioEngine.playTicketClaim();
+                      setSheet({ kind: 'coupons' });
+                    }}
                     className="flex min-h-[42px] touch-manipulation items-center gap-1.5 rounded-xl border border-[#FACC15]/30 bg-[#FACC15]/10 px-3 font-telemetry text-[10px] tracking-wider text-[#FEF08A] uppercase hover:bg-[#FACC15]/20"
                   >
                     <Ticket className="h-3.5 w-3.5" />
@@ -318,7 +336,7 @@ export function LettersCouponsScene({
                   <button
                     type="button"
                     aria-label="Close coupons"
-                    onClick={() => setSheet({ kind: 'none' })}
+                    onClick={closeSheet}
                     className="flex h-10 w-10 touch-manipulation items-center justify-center rounded-full border border-white/10 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white"
                   >
                     <X className="h-4 w-4" />
@@ -341,7 +359,10 @@ export function LettersCouponsScene({
                         key={coupon.id}
                         type="button"
                         whileTap={{ scale: 0.975 }}
-                        onClick={() => onToggleCoupon(coupon.id)}
+                        onClick={() => {
+                          audioEngine.playTicketClaim();
+                          onToggleCoupon(coupon.id);
+                        }}
                         className={`relative flex w-full touch-manipulation flex-col overflow-hidden rounded-2xl border p-4 text-left transition-all ${
                           isClaimed
                             ? 'border-[#FACC15]/60 bg-gradient-to-br from-[#1C2742]/95 to-[#10172A]/95 shadow-[0_0_24px_rgba(250,204,21,0.16)]'
@@ -395,7 +416,7 @@ export function LettersCouponsScene({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setSheet({ kind: 'none' })}
+                    onClick={closeSheet}
                     className="flex min-h-[44px] touch-manipulation items-center justify-center rounded-xl border border-white/15 bg-white/10 px-4 text-xs font-semibold text-white hover:bg-white/15"
                   >
                     Done

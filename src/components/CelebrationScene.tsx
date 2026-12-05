@@ -31,7 +31,7 @@ export function CelebrationScene({ onOpenLetters }: CelebrationSceneProps) {
 
       {/* Safe-Area UI Layer: Floating Top Telemetry + Frosted Keepsake Card */}
       <div className="scene-safe-padding pointer-events-none relative z-30 flex h-full w-full flex-col justify-between">
-        <header className="flex items-center justify-between">
+        <header className="flex items-center justify-between pr-12">
           <div className="inline-flex items-center gap-2 rounded-full border border-[#E7D4A3]/25 bg-[#090D1A]/65 px-3 py-1.5 backdrop-blur-md">
             <span className="h-1.5 w-1.5 rounded-full bg-[#22C55E] shadow-[0_0_8px_#22C55E]" />
             <span className="font-telemetry text-[10px] tracking-[0.2em] text-[#E7D4A3] uppercase">

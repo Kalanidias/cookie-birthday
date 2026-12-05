@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { ASSETS, CAKE_WALK_FRAMES } from '../assets';
+import { audioEngine } from '../audio';
 import {
   CAKE_COVER_OBJECT_POSITION,
   CAKE_FRAME_CANDLE_ANCHORS,
@@ -10,14 +11,16 @@ import {
 import type { CandleAnchor } from '../types/scenes';
 
 interface CakeStageProps {
-  /** 'walk' = Scene 3 animated 4-frame approach + gentle idle sway; 'celebrate' = Scene 4 static presentation frame */
+  /** 'walk' = Scene 3 one-shot 4-frame approach; 'celebrate' = Scene 4 static presentation frame */
   motionMode: 'walk' | 'celebrate';
   flamesLit: boolean;
-  /** Live blow intensity 0..1 from microphone audio energy */
+  /** Live blow intensity 0..1 from microphone / tap blow */
   blowIntensity?: number;
+  /** Sustained blow progress 0..1 — flames bend harder as it fills */
+  blowProgress?: number;
   /** Shows subtle extinguished wicks & rising smoke wisps once blown out */
   showSmoke?: boolean;
-  /** Fires once the brief initial walk-in finishes so Scene 3 reveals the Blow into Mic card */
+  /** Fires once the walk finishes on cake-walk4 */
   onWalkArrive?: () => void;
   /** Enable ?calibrate=1 click-to-measure overlay in dev */
   calibrationMode?: boolean;
@@ -30,13 +33,15 @@ interface CoverBox {
   top: number;
 }
 
-const WALK_FRAME_INTERVAL_MS = 420;
-const WALK_ARRIVE_DELAY_MS = 1650;
+/** Normal walking pace: ~0.8s per frame step with smooth crossfade */
+const WALK_FRAME_INTERVAL_MS = 800;
+const WALK_CROSSFADE_MS = 280;
 
 export function CakeStage({
   motionMode,
   flamesLit,
   blowIntensity = 0,
+  blowProgress = 0,
   showSmoke = false,
   onWalkArrive,
   calibrationMode: calibrationProp,
@@ -51,20 +56,16 @@ export function CakeStage({
     readonly CandleAnchor[] | null
   >(null);
   const [calibNextIdx, setCalibNextIdx] = useState(0);
+  const arrivedRef = useRef(false);
+  const birthdayPlayedRef = useRef(false);
+  const onWalkArriveRef = useRef(onWalkArrive);
+  onWalkArriveRef.current = onWalkArrive;
 
   const calibrationMode = useMemo(() => {
     if (calibrationProp !== undefined) return calibrationProp;
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('calibrate') === '1';
   }, [calibrationProp]);
-
-  // Signal Scene 3 to reveal the "Blow into Mic" prompt after the opening walk-in beats
-  useEffect(() => {
-    if (motionMode !== 'walk' || !onWalkArrive) return;
-    const delay = shouldReduceMotion ? 350 : WALK_ARRIVE_DELAY_MS;
-    const id = window.setTimeout(onWalkArrive, delay);
-    return () => window.clearTimeout(id);
-  }, [motionMode, onWalkArrive, shouldReduceMotion]);
 
   useLayoutEffect(() => {
     const el = stageRef.current;
@@ -83,22 +84,52 @@ export function CakeStage({
     return () => ro.disconnect();
   }, []);
 
-  // Sequence cake-walk1..4 smoothly in Scene 3; lock to cake-walk4 in Scene 4 or reduced-motion mode
+  // One-shot cake-walk1 → 2 → 3 → 4, then stay on frame 4 (no loop).
+  // onWalkArrive is read via ref so parent re-renders never restart the walk.
   useEffect(() => {
-    if (motionMode !== 'walk' || shouldReduceMotion) {
+    arrivedRef.current = false;
+    birthdayPlayedRef.current = false;
+
+    const finishWalk = () => {
+      setActiveFrame(CELEBRATION_FRAME_INDEX);
+      if (!arrivedRef.current) {
+        arrivedRef.current = true;
+        onWalkArriveRef.current?.();
+        if (!birthdayPlayedRef.current) {
+          birthdayPlayedRef.current = true;
+          audioEngine.playBirthdayWarmth();
+        }
+      }
+    };
+
+    if (motionMode !== 'walk') {
       setActiveFrame(CELEBRATION_FRAME_INDEX);
       return;
     }
 
+    if (shouldReduceMotion) {
+      const id = window.setTimeout(finishWalk, 280);
+      return () => window.clearTimeout(id);
+    }
+
     setActiveFrame(0);
+    audioEngine.playSparkle();
+
+    let frame = 0;
     const timer = window.setInterval(() => {
-      setActiveFrame((prev) => (prev + 1) % CAKE_WALK_FRAMES.length);
+      frame += 1;
+      if (frame >= CAKE_WALK_FRAMES.length - 1) {
+        window.clearInterval(timer);
+        finishWalk();
+        return;
+      }
+      setActiveFrame(frame);
+      audioEngine.playSparkle();
     }, WALK_FRAME_INTERVAL_MS);
 
     return () => window.clearInterval(timer);
   }, [motionMode, shouldReduceMotion]);
 
-  // Exact object-cover rectangle for the 1:1 cake artwork inside the full-bleed viewport
   const coverBox: CoverBox = useMemo(() => {
     const { width: vw, height: vh } = stageSize;
     const viewportRatio = vw / Math.max(1, vh);
@@ -124,7 +155,6 @@ export function CakeStage({
     CAKE_FRAME_CANDLE_ANCHORS[activeFrame] ??
     CAKE_FRAME_CANDLE_ANCHORS[CELEBRATION_FRAME_INDEX];
 
-  // Center point between the "2" and "4" candle wicks for the warm radial candlelight glow
   const candleCenter = useMemo(() => {
     const avgX =
       frameAnchors.reduce((sum, a) => sum + a.xPercent, 0) / frameAnchors.length;
@@ -150,63 +180,39 @@ export function CakeStage({
     );
   };
 
-  // Scale flame dimensions proportionally to the rendered 1:1 artwork box
   const flameScale = Math.max(0.76, Math.min(1.18, coverBox.height / 844));
   const clampedBlow = Math.max(0, Math.min(1, blowIntensity));
+  const clampedProgress = Math.max(0, Math.min(1, blowProgress));
+  const air = Math.max(clampedBlow, clampedProgress * 0.85);
 
   return (
     <div
       ref={stageRef}
       className="pointer-events-none absolute inset-0 overflow-hidden bg-[#060913]"
     >
-      {/* Animated full-bleed camera rig — artwork + candle anchors move as one unit */}
       <motion.div
         className="absolute inset-0 will-change-transform"
         initial={
           motionMode === 'walk' && !shouldReduceMotion
-            ? { scale: 1.0, y: 12 }
+            ? { scale: 1.0, y: 10 }
             : { scale: 1.045, y: 0 }
         }
         animate={
           shouldReduceMotion
-            ? { scale: 1.045, y: 0, rotate: 0 }
+            ? { scale: 1.045, y: 0 }
             : motionMode === 'walk'
-              ? {
-                  scale: [1.0, 1.055, 1.048, 1.058, 1.05],
-                  y: [12, -2, 2, -2, 0],
-                  rotate: [0, -0.35, 0.35, -0.25, 0],
-                }
+              ? { scale: 1.05, y: 0 }
               : {
-                  scale: [1.05, 1.068, 1.05],
-                  y: [0, -5, 0],
-                  rotate: 0,
+                  scale: [1.05, 1.062, 1.05],
+                  y: [0, -4, 0],
                 }
         }
         transition={
           motionMode === 'walk'
-            ? {
-                scale: { duration: 2.8, ease: [0.22, 1, 0.36, 1] },
-                y: {
-                  duration: 2.2,
-                  repeat: Infinity,
-                  repeatType: 'mirror',
-                  ease: 'easeInOut',
-                },
-                rotate: {
-                  duration: 2.6,
-                  repeat: Infinity,
-                  repeatType: 'mirror',
-                  ease: 'easeInOut',
-                },
-              }
-            : {
-                duration: 2.6,
-                repeat: Infinity,
-                ease: 'easeInOut',
-              }
+            ? { duration: 3.2, ease: [0.22, 1, 0.36, 1] }
+            : { duration: 2.8, repeat: Infinity, ease: 'easeInOut' }
         }
       >
-        {/* Exact 1:1 coordinate frame matching the preloaded cake-walk1..4 frames */}
         <div
           onClick={calibrationMode ? handleCalibrateClick : undefined}
           className={calibrationMode ? 'pointer-events-auto absolute' : 'absolute'}
@@ -217,7 +223,6 @@ export function CakeStage({
             top: `${coverBox.top}px`,
           }}
         >
-          {/* Preloaded 4-frame sequence stacked for flicker-free crossfade */}
           {ASSETS.cakeWalkFrames.map((frameSrc, idx) => {
             const isActive = idx === activeFrame;
             return (
@@ -225,7 +230,7 @@ export function CakeStage({
                 key={frameSrc}
                 src={frameSrc}
                 alt={
-                  idx === activeFrame
+                  isActive
                     ? 'Munchkin walking toward Cookie carrying a glowing Formula 1 24 birthday cake'
                     : ''
                 }
@@ -233,58 +238,56 @@ export function CakeStage({
                 draggable={false}
                 decoding="async"
                 loading="eager"
-                className="absolute inset-0 h-full w-full select-none object-cover transition-opacity duration-[220ms] ease-in-out will-change-[opacity]"
+                className="absolute inset-0 h-full w-full select-none object-cover will-change-[opacity]"
                 style={{
                   opacity: isActive ? 1 : 0,
                   zIndex: isActive ? 2 : 1,
+                  transition: `opacity ${shouldReduceMotion ? 80 : WALK_CROSSFADE_MS}ms ease-in-out`,
                 }}
               />
             );
           })}
 
-          {/* Warm golden candlelight glow radiating from the "24" candles */}
+          {/* Warm golden candlelight glow */}
           {flamesLit && (
             <motion.div
               aria-hidden="true"
-              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full transition-[left,top] duration-200 ease-out"
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full"
               style={{
                 left: `${candleCenter.xPercent}%`,
                 top: `${candleCenter.yPercent}%`,
-                width: `${230 * flameScale}px`,
-                height: `${230 * flameScale}px`,
+                width: `${240 * flameScale}px`,
+                height: `${240 * flameScale}px`,
                 zIndex: 6,
                 background:
-                  'radial-gradient(circle, rgba(255, 224, 128, 0.34) 0%, rgba(255, 168, 52, 0.16) 42%, transparent 72%)',
+                  'radial-gradient(circle, rgba(255, 224, 128, 0.38) 0%, rgba(255, 168, 52, 0.18) 42%, transparent 72%)',
+                transition: 'left 200ms ease-out, top 200ms ease-out',
               }}
               animate={
                 shouldReduceMotion
                   ? { opacity: 0.85, scale: 1 }
                   : {
                       opacity: [
-                        0.72 - clampedBlow * 0.28,
-                        0.96 - clampedBlow * 0.24,
-                        0.78 - clampedBlow * 0.28,
+                        0.7 - air * 0.22,
+                        0.98 - air * 0.18,
+                        0.76 - air * 0.22,
                       ],
-                      scale: [
-                        0.95 - clampedBlow * 0.1,
-                        1.08 - clampedBlow * 0.12,
-                        0.97 - clampedBlow * 0.1,
-                      ],
+                      scale: [0.94 - air * 0.08, 1.1 - air * 0.1, 0.97 - air * 0.08],
                     }
               }
-              transition={{ duration: 0.72, repeat: Infinity, ease: 'easeInOut' }}
+              transition={{ duration: 0.65, repeat: Infinity, ease: 'easeInOut' }}
             />
           )}
 
-          {/* Individual Candle Flames & Post-Blow Smoke locked to per-frame wicks */}
           {frameAnchors.map((candle, idx) => (
             <div
               key={candle.id}
-              className="pointer-events-none absolute -translate-x-1/2 -translate-y-full transition-[left,top] duration-200 ease-out"
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-full"
               style={{
                 left: `${candle.xPercent}%`,
                 top: `${candle.yPercent}%`,
                 zIndex: 8,
+                transition: 'left 200ms ease-out, top 200ms ease-out',
               }}
             >
               {flamesLit ? (
@@ -295,65 +298,114 @@ export function CakeStage({
                     transformOrigin: 'bottom center',
                   }}
                 >
-                  {/* Soft ambient flame halo */}
-                  <div
-                    className="absolute -top-4 h-12 w-12 rounded-full blur-md"
-                    style={{
-                      background:
-                        'radial-gradient(circle, rgba(255,222,122,0.58) 0%, rgba(255,134,36,0.16) 58%, transparent 75%)',
-                    }}
-                  />
-
-                  {/* Flickering tear-drop outer flame leaning away from breath */}
+                  {/* Soft ambient halo */}
                   <motion.div
-                    className="relative h-7 w-4 origin-bottom rounded-t-full rounded-b-[55%]"
+                    aria-hidden="true"
+                    className="absolute -top-5 h-14 w-14 rounded-full blur-md"
                     style={{
                       background:
-                        'radial-gradient(ellipse at 50% 72%, #FFFFFF 0%, #FEF08A 34%, #F97316 74%, rgba(225,6,0,0.6) 100%)',
-                      boxShadow:
-                        '0 0 12px rgba(250, 204, 21, 0.9), 0 0 24px rgba(249, 115, 22, 0.55)',
+                        'radial-gradient(circle, rgba(255,222,122,0.62) 0%, rgba(255,134,36,0.18) 55%, transparent 75%)',
                     }}
                     animate={
                       shouldReduceMotion
-                        ? { scaleY: 1, scaleX: 1, skewX: 0 }
+                        ? { opacity: 0.8 }
+                        : { opacity: [0.55, 0.95, 0.65], scale: [0.92, 1.08, 0.96] }
+                    }
+                    transition={{
+                      duration: 0.7 - air * 0.25,
+                      repeat: Infinity,
+                      ease: 'easeInOut',
+                      delay: idx * 0.07,
+                    }}
+                  />
+
+                  {/* Layered living flame: outer / mid / core */}
+                  <motion.div
+                    className="relative origin-bottom"
+                    animate={
+                      shouldReduceMotion
+                        ? { rotate: 0, skewX: 0 }
                         : {
-                            scaleY: [
-                              1 - clampedBlow * 0.42,
-                              1.14 - clampedBlow * 0.46,
-                              0.94 - clampedBlow * 0.4,
-                              1.08 - clampedBlow * 0.44,
-                            ],
-                            scaleX: [
-                              1 + clampedBlow * 0.14,
-                              0.92 + clampedBlow * 0.16,
-                              1.06 + clampedBlow * 0.18,
-                              0.96 + clampedBlow * 0.14,
+                            rotate: [
+                              -2 + air * 14,
+                              3 + air * 20,
+                              -3 + air * 16,
+                              2 + air * 18,
                             ],
                             skewX: [
-                              -3 + clampedBlow * (idx === 0 ? 20 : 26),
-                              4 + clampedBlow * (idx === 0 ? 30 : 34),
-                              -4 + clampedBlow * (idx === 0 ? 22 : 28),
-                            ],
-                            rotate: [
-                              -2 + clampedBlow * 16,
-                              3 + clampedBlow * 22,
-                              -2 + clampedBlow * 16,
+                              -2 + air * (idx === 0 ? 18 : 24),
+                              4 + air * (idx === 0 ? 26 : 32),
+                              -3 + air * (idx === 0 ? 20 : 26),
                             ],
                           }
                     }
                     transition={{
-                      duration: Math.max(0.11, 0.36 - clampedBlow * 0.22),
+                      duration: Math.max(0.12, 0.42 - air * 0.24),
                       repeat: Infinity,
                       repeatType: 'mirror',
                       ease: 'easeInOut',
-                      delay: idx * 0.08,
+                      delay: idx * 0.09,
                     }}
                   >
-                    {/* Hot white-blue inner core */}
-                    <div className="absolute bottom-1 left-1/2 h-3.5 w-1.5 -translate-x-1/2 rounded-full bg-white/95 blur-[0.4px]" />
+                    {/* Outer flame */}
+                    <motion.div
+                      className="relative h-8 w-[18px] origin-bottom rounded-t-full rounded-b-[55%]"
+                      style={{
+                        background:
+                          'radial-gradient(ellipse at 50% 78%, rgba(255,180,60,0.95) 0%, #F97316 55%, rgba(225,6,0,0.75) 100%)',
+                        boxShadow:
+                          '0 0 14px rgba(250, 204, 21, 0.85), 0 0 28px rgba(249, 115, 22, 0.5)',
+                      }}
+                      animate={
+                        shouldReduceMotion
+                          ? { scaleY: 1, scaleX: 1 }
+                          : {
+                              scaleY: [
+                                1 - air * 0.38,
+                                1.16 - air * 0.42,
+                                0.92 - air * 0.36,
+                                1.1 - air * 0.4,
+                              ],
+                              scaleX: [
+                                1 + air * 0.16,
+                                0.9 + air * 0.18,
+                                1.08 + air * 0.2,
+                                0.94 + air * 0.16,
+                              ],
+                            }
+                      }
+                      transition={{
+                        duration: Math.max(0.1, 0.34 - air * 0.2),
+                        repeat: Infinity,
+                        repeatType: 'mirror',
+                        ease: 'easeInOut',
+                      }}
+                    >
+                      {/* Mid flame */}
+                      <div
+                        className="absolute bottom-[3px] left-1/2 h-5 w-[10px] -translate-x-1/2 rounded-t-full rounded-b-[50%]"
+                        style={{
+                          background:
+                            'radial-gradient(ellipse at 50% 70%, #FEF08A 0%, #FDBA74 60%, transparent 100%)',
+                        }}
+                      />
+                      {/* Hot white-blue core */}
+                      <motion.div
+                        className="absolute bottom-[5px] left-1/2 h-3.5 w-[5px] -translate-x-1/2 rounded-full bg-white/95 blur-[0.3px]"
+                        animate={
+                          shouldReduceMotion
+                            ? { opacity: 1 }
+                            : { opacity: [0.75, 1, 0.85], scaleY: [0.9, 1.12, 0.95] }
+                        }
+                        transition={{
+                          duration: 0.28,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        }}
+                      />
+                    </motion.div>
                   </motion.div>
 
-                  {/* Tiny wick */}
                   <div className="-mt-0.5 h-1.5 w-[2px] rounded-full bg-[#3A2416]" />
                 </div>
               ) : (
@@ -364,7 +416,6 @@ export function CakeStage({
                     transformOrigin: 'bottom center',
                   }}
                 >
-                  {/* Darkened extinguished wick + faint cooling ember */}
                   <div className="h-2 w-[2.5px] rounded-full bg-[#1C1410] shadow-[0_0_4px_rgba(0,0,0,0.7)]" />
                   <motion.div
                     initial={{ opacity: 0.9, scale: 1 }}
@@ -373,36 +424,32 @@ export function CakeStage({
                     className="-mt-2 h-1.5 w-1.5 rounded-full bg-orange-400 blur-[0.8px]"
                   />
 
-                  {/* Delicate rising smoke wisps */}
-                  {showSmoke && !shouldReduceMotion && (
-                    <div className="absolute bottom-2 left-1/2 -translate-x-1/2">
-                      {[0, 1, 2].map((wisp) => (
+                  {/* Curling rising smoke wisps */}
+                  {showSmoke && (
+                    <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2">
+                      {(shouldReduceMotion ? [0] : [0, 1, 2]).map((wisp) => (
                         <motion.div
                           key={wisp}
-                          initial={{
-                            opacity: 0,
-                            y: 0,
-                            x: 0,
-                            scale: 0.55,
-                          }}
+                          initial={{ opacity: 0, y: 0, x: 0, scale: 0.45 }}
                           animate={{
-                            opacity: [0, 0.55, 0.32, 0],
-                            y: [-2, -32 - wisp * 10, -72 - wisp * 16],
+                            opacity: [0, 0.5, 0.28, 0],
+                            y: [-2, -36 - wisp * 12, -78 - wisp * 18],
                             x: [
                               0,
-                              (idx === 0 ? -7 : 7) + wisp * 4,
-                              (idx === 0 ? 9 : -8) + wisp * 3,
+                              (idx === 0 ? -8 : 8) + wisp * 5,
+                              (idx === 0 ? 10 : -10) + wisp * 3,
                             ],
-                            scale: [0.55, 1.35, 2.25],
+                            scale: [0.45, 1.4, 2.4],
+                            rotate: [0, idx === 0 ? -18 : 18, idx === 0 ? 10 : -12],
                           }}
                           transition={{
-                            duration: 2.3 + wisp * 0.45,
-                            delay: wisp * 0.36 + idx * 0.14,
+                            duration: 2.5 + wisp * 0.4,
+                            delay: wisp * 0.32 + idx * 0.12,
                             repeat: Infinity,
-                            repeatDelay: 0.7,
+                            repeatDelay: 0.55,
                             ease: 'easeOut',
                           }}
-                          className="absolute bottom-0 left-1/2 h-4 w-4 -translate-x-1/2 rounded-full bg-slate-200/55 blur-[3.5px]"
+                          className="absolute bottom-0 left-1/2 h-5 w-5 -translate-x-1/2 rounded-full bg-slate-200/50 blur-[3.5px]"
                         />
                       ))}
                     </div>
@@ -412,7 +459,6 @@ export function CakeStage({
             </div>
           ))}
 
-          {/* Optional ?calibrate=1 HUD */}
           {calibrationMode && (
             <div className="pointer-events-none absolute top-3 left-3 z-20 rounded-lg border border-[#FACC15]/70 bg-black/80 px-2.5 py-1.5 font-telemetry text-[10px] text-[#FEF08A]">
               CALIBRATE F{activeFrame} — Click wick &ldquo;{frameAnchors[calibNextIdx].id}&rdquo;
@@ -423,7 +469,6 @@ export function CakeStage({
         </div>
       </motion.div>
 
-      {/* Subtle top & bottom readability vignettes so HUD floats cleanly over full-bleed art */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-[#060913]/80 via-[#060913]/30 to-transparent"

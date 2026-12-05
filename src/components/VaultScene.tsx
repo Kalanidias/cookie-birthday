@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Delete, Lock, Unlock } from 'lucide-react';
 import { ASSETS } from '../assets';
+import { audioEngine } from '../audio';
 
 interface VaultSceneProps {
   onUnlock: () => void;
@@ -44,17 +45,30 @@ export function VaultScene({ onUnlock }: VaultSceneProps) {
     };
   }, []);
 
+  const unlockAudio = useCallback(() => {
+    void audioEngine.unlockFromGesture();
+  }, []);
+
   const handleDigit = useCallback(
     (digit: string) => {
       if (status !== 'idle') return;
       if (digits.length >= 4) return;
 
+      unlockAudio();
+      audioEngine.playSoftClick(0.05);
+
       const next = digits + digit;
       setDigits(next);
+
+      // Soft F1 start-light tone as each red light turns on
+      audioEngine.playLightTone(next.length - 1);
 
       if (next.length === 4) {
         if (next === PASSCODE) {
           setStatus('unlocked');
+          // Go sound when lights turn green, then latch/unlock
+          window.setTimeout(() => audioEngine.playLightsGo(), 40);
+          window.setTimeout(() => audioEngine.playUnlockLatch(), 280);
           timerRef.current = window.setTimeout(() => {
             onUnlock();
           }, 1050);
@@ -68,18 +82,22 @@ export function VaultScene({ onUnlock }: VaultSceneProps) {
         }
       }
     },
-    [digits, onUnlock, status],
+    [digits, onUnlock, status, unlockAudio],
   );
 
   const handleBackspace = useCallback(() => {
     if (status !== 'idle') return;
+    unlockAudio();
+    audioEngine.playSoftClick(0.04);
     setDigits((prev) => prev.slice(0, -1));
-  }, [status]);
+  }, [status, unlockAudio]);
 
   const handleClear = useCallback(() => {
     if (status !== 'idle') return;
+    unlockAudio();
+    audioEngine.playSoftClick(0.04);
     setDigits('');
-  }, [status]);
+  }, [status, unlockAudio]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -142,7 +160,7 @@ export function VaultScene({ onUnlock }: VaultSceneProps) {
       </div>
 
       {/* Top telemetry header */}
-      <header className="relative z-10 flex items-center justify-between border-b border-white/10 pb-2.5">
+      <header className="relative z-10 flex items-center justify-between border-b border-white/10 pr-12 pb-2.5">
         <div className="flex items-center gap-2">
           <span className="h-1.5 w-1.5 rounded-full bg-[#E10600] shadow-[0_0_8px_#E10600]" />
           <span className="font-telemetry text-[10px] tracking-[0.22em] text-[#E7D4A3]/80 uppercase">
