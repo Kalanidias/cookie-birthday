@@ -405,12 +405,18 @@ export function CakeStage({
         <div
           data-cake-image-box
           onClick={calibrationMode ? handleCalibrateClick : undefined}
-          className={calibrationMode ? 'pointer-events-auto absolute' : 'absolute'}
+          className={
+            calibrationMode
+              ? 'pointer-events-auto absolute overflow-hidden'
+              : 'absolute overflow-hidden'
+          }
           style={{
             width: `${coverBox.width}px`,
             height: `${coverBox.height}px`,
             left: `${coverBox.left}px`,
             top: `${coverBox.top}px`,
+            // Sky-edge fallback if any subpixel gap remains after cover scale
+            backgroundColor: 'rgb(120, 175, 215)',
           }}
         >
           {/* Stacked walk frames — registered (translate) so mid-wick stays put, then opacity-blend */}
@@ -424,6 +430,7 @@ export function CakeStage({
             const reg = CAKE_FRAME_REGISTRATION[idx] ?? {
               translatePct: { x: 0, y: 0 },
               scale: 1,
+              originPct: { x: 50, y: 50 },
             };
             return (
               <img
@@ -443,11 +450,12 @@ export function CakeStage({
                 data-walk-opacity={opacity.toFixed(3)}
                 data-reg-tx={reg.translatePct.x}
                 data-reg-ty={reg.translatePct.y}
-                className="absolute inset-0 h-full w-full select-none object-cover"
+                data-reg-scale={reg.scale.toFixed(4)}
+                className="absolute inset-0 h-full w-full max-w-none select-none object-cover"
                 style={{
                   opacity: showBlownOut && idx === CELEBRATION_FRAME_INDEX ? 0 : opacity,
                   zIndex: isVisible ? 2 : 1,
-                  transformOrigin: '0 0',
+                  transformOrigin: `${reg.originPct.x}% ${reg.originPct.y}%`,
                   transform: `translate(${reg.translatePct.x}%, ${reg.translatePct.y}%) scale(${reg.scale})`,
                   transition: showBlownOut
                     ? `opacity ${blownFadeMs}ms ease-in-out`

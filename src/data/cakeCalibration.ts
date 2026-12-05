@@ -21,10 +21,32 @@ export const CAKE_COVER_OBJECT_POSITION = {
 export const CELEBRATION_FRAME_INDEX = 3;
 
 export interface FrameRegistration {
-  /** CSS translate % of the image box (transform-origin top-left / 0 0) */
+  /** CSS translate % after scale (origin = raw mid-wick) */
   translatePct: { readonly x: number; readonly y: number };
-  /** Uniform scale — kept at 1 (depth span is intentional) */
+  /**
+   * Uniform cover scale about raw mid-wick so translate never exposes the
+   * stage behind the frame. Smallest s≥1 that still fills the image box.
+   */
   readonly scale: number;
+  /** Transform origin = raw mid-wick % (scale does not move this point) */
+  readonly originPct: { readonly x: number; readonly y: number };
+}
+
+/** Smallest uniform scale about (ox,oy) so translate(tx,ty) still covers 0..100. */
+function coverScaleForTranslate(
+  ox: number,
+  oy: number,
+  tx: number,
+  ty: number,
+  pad = 0.012,
+): number {
+  if (tx === 0 && ty === 0) return 1;
+  const need = (origin: number, t: number): number => {
+    const a = origin > 0.001 ? (origin + t) / origin : 1;
+    const b = origin < 99.999 ? (100 - origin - t) / (100 - origin) : 1;
+    return Math.max(1, a, b);
+  };
+  return Math.max(need(ox, tx), need(oy, ty)) * (1 + pad);
 }
 
 /**
@@ -34,13 +56,35 @@ export interface FrameRegistration {
  *   walk2: (47.40,46.50)/(52.90,46.45)
  *   walk3: (47.55,40.30)/(54.60,40.25)
  *   walk4: (45.95,53.15)/(56.05,53.25)
+ *
+ * Scale is about each frame's raw mid-wick so tips stay registered while the
+ * layer oversizes just enough to hide translate gaps (esp. walk3 top).
  */
-export const CAKE_FRAME_REGISTRATION: readonly FrameRegistration[] = [
-  { translatePct: { x: 0.475, y: 8.425 }, scale: 1 }, // walk1
-  { translatePct: { x: 0.85, y: 6.725 }, scale: 1 }, // walk2
-  { translatePct: { x: -0.075, y: 12.925 }, scale: 1 }, // walk3
-  { translatePct: { x: 0, y: 0 }, scale: 1 }, // walk4 (reference)
-];
+const RAW_TIPS = [
+  { left: { x: 48.85, y: 44.8 }, right: { x: 52.2, y: 44.75 }, tx: 0.475, ty: 8.425 },
+  { left: { x: 47.4, y: 46.5 }, right: { x: 52.9, y: 46.45 }, tx: 0.85, ty: 6.725 },
+  { left: { x: 47.55, y: 40.3 }, right: { x: 54.6, y: 40.25 }, tx: -0.075, ty: 12.925 },
+  { left: { x: 45.95, y: 53.15 }, right: { x: 56.05, y: 53.25 }, tx: 0, ty: 0 },
+] as const;
+
+function buildRegistration(
+  left: { x: number; y: number },
+  right: { x: number; y: number },
+  tx: number,
+  ty: number,
+): FrameRegistration {
+  const ox = (left.x + right.x) / 2;
+  const oy = (left.y + right.y) / 2;
+  return {
+    translatePct: { x: tx, y: ty },
+    scale: coverScaleForTranslate(ox, oy, tx, ty),
+    originPct: { x: ox, y: oy },
+  };
+}
+
+export const CAKE_FRAME_REGISTRATION: readonly FrameRegistration[] = RAW_TIPS.map((t) =>
+  buildRegistration(t.left, t.right, t.tx, t.ty),
+);
 
 /**
  * Overlay mount uses -translate-y-full so these mark the wick tip / flame base.
@@ -49,52 +93,41 @@ export const CAKE_FRAME_REGISTRATION: readonly FrameRegistration[] = [
  */
 const OVERLAY_NUDGE_Y: readonly number[] = [4.0, 3.0, 2.0, 1.2];
 
+/** Map raw image % → box % after scale-about-origin + translate. */
+function mapRegistered(
+  p: number,
+  origin: number,
+  scale: number,
+  translate: number,
+): number {
+  return p * scale + origin * (1 - scale) + translate;
+}
+
 function registeredAnchors(
   left: { x: number; y: number },
   right: { x: number; y: number },
   reg: FrameRegistration,
   nudgeY: number,
 ): readonly CandleAnchor[] {
+  const { originPct: o, scale: s, translatePct: t } = reg;
   return [
     {
       id: '2',
-      xPercent: left.x + reg.translatePct.x,
-      yPercent: left.y + reg.translatePct.y + nudgeY,
+      xPercent: mapRegistered(left.x, o.x, s, t.x),
+      yPercent: mapRegistered(left.y, o.y, s, t.y) + nudgeY,
     },
     {
       id: '4',
-      xPercent: right.x + reg.translatePct.x,
-      yPercent: right.y + reg.translatePct.y + nudgeY,
+      xPercent: mapRegistered(right.x, o.x, s, t.x),
+      yPercent: mapRegistered(right.y, o.y, s, t.y) + nudgeY,
     },
   ];
 }
 
-export const CAKE_FRAME_CANDLE_ANCHORS: readonly (readonly CandleAnchor[])[] = [
-  registeredAnchors(
-    { x: 48.85, y: 44.8 },
-    { x: 52.2, y: 44.75 },
-    CAKE_FRAME_REGISTRATION[0],
-    OVERLAY_NUDGE_Y[0],
-  ),
-  registeredAnchors(
-    { x: 47.4, y: 46.5 },
-    { x: 52.9, y: 46.45 },
-    CAKE_FRAME_REGISTRATION[1],
-    OVERLAY_NUDGE_Y[1],
-  ),
-  registeredAnchors(
-    { x: 47.55, y: 40.3 },
-    { x: 54.6, y: 40.25 },
-    CAKE_FRAME_REGISTRATION[2],
-    OVERLAY_NUDGE_Y[2],
-  ),
-  registeredAnchors(
-    { x: 45.95, y: 53.15 },
-    { x: 56.05, y: 53.25 },
-    CAKE_FRAME_REGISTRATION[3],
-    OVERLAY_NUDGE_Y[3],
-  ),
-];
+export const CAKE_FRAME_CANDLE_ANCHORS: readonly (readonly CandleAnchor[])[] =
+  RAW_TIPS.map((t, i) =>
+    registeredAnchors(t.left, t.right, CAKE_FRAME_REGISTRATION[i], OVERLAY_NUDGE_Y[i]),
+  );
 
 /**
  * Wick tips on cake-blown-out.jpeg (no painted flames; clean black wicks).
